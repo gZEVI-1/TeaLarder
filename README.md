@@ -164,8 +164,25 @@ TeaLarder/
 ├── tea_larder/           # настройки и маршруты Django
 ├── desktop_showcase.py   # карточный клиент и общий транспорт TeaApi
 ├── desktop_table.py      # таблица каталога: паритет с Django Admin
+├── deploy/               # gunicorn.service, nginx-конфиг, env.example, инструкция
+├── requirements.txt      # серверные зависимости (pinned)
 ├── manage.py
 └── pyproject.toml
+```
+
+## Деплой (этап 6)
+
+Серверная конфигурация подготовлена: `ALLOWED_HOSTS`, `STATIC_ROOT`,
+CORS/CSRF и security-флаги читаются из `.env`. Готовые файлы — в [deploy/](deploy/README.md):
+
+- [`deploy/gunicorn.service`](deploy/gunicorn.service) — systemd-юнит;
+- [`deploy/nginx-tea-larder.conf`](deploy/nginx-tea-larder.conf) — reverse proxy + статика/медиа;
+- [`deploy/env.example`](deploy/env.example) — production-переменные;
+- [`deploy/README.md`](deploy/README.md) — пошаговая инструкция.
+
+```bash
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python manage.py collectstatic --noinput
 ```
 
 ## Лицензия

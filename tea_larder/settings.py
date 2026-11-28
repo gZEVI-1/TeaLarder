@@ -19,6 +19,12 @@ load_dotenv()
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
+def env_list(name: str, default: str = "") -> list[str]:
+    """Список из переменной окружения: значения через запятую."""
+    raw = os.getenv(name, default)
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
@@ -30,7 +36,9 @@ if not SECRET_KEY:
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.getenv('DEBUG', 'False') == 'True'
 
-ALLOWED_HOSTS = []
+# В разработке достаточно локальных имён. На сервере список задаётся в .env:
+# ALLOWED_HOSTS=192.168.1.215,example.com
+ALLOWED_HOSTS = env_list("ALLOWED_HOSTS", "127.0.0.1,localhost")
 
 
 # Application definition
@@ -139,6 +147,8 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
 STATIC_URL = 'static/'
+# collectstatic складывает сюда; в проде этот каталог раздаёт nginx.
+STATIC_ROOT = BASE_DIR / 'staticfiles'
 
 
 # Email
@@ -146,12 +156,40 @@ STATIC_URL = 'static/'
 
 MAILERS = {
     'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
+        # В разработке письма печатаются в консоль; в проде проект почту не
+        # отправляет, поэтому dummy-бэкенд (а не dev-only console).
+        'BACKEND': (
+            'django.core.mail.backends.console.EmailBackend'
+            if DEBUG
+            else 'django.core.mail.backends.dummy.EmailBackend'
+        ),
     },
 }
 
-import os
-MEDIA_URL = 'media/'
+MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
+
+
+# ---------------------------------------------------------------------------
+# CORS / CSRF / безопасность (этап 6)
+# ---------------------------------------------------------------------------
+# CORS нужен только браузерным JS-клиентам: десктоп на requests и SSR-витрина
+# его не используют. В проде перечисляем доверенные origin'ы явно.
+CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS")
+CORS_ALLOW_ALL_ORIGINS = os.getenv("CORS_ALLOW_ALL_ORIGINS", "False") == "True"
+
+# Нужен для POST/PATCH из браузера при работе через https-домен.
+CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS")
+
+# За nginx запрос приходит по http, но снаружи был https — сообщаем Django.
+if os.getenv("USE_X_FORWARDED_PROTO", "False") == "True":
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+if not DEBUG:
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    X_FRAME_OPTIONS = "DENY"
+    SECURE_SSL_REDIRECT = os.getenv("SECURE_SSL_REDIRECT", "False") == "True"
+    SESSION_COOKIE_SECURE = os.getenv("SECURE_COOKIES", "False") == "True"
+    CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
 
 

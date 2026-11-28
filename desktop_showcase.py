@@ -31,7 +31,9 @@ from dotenv import load_dotenv
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageTk
 
 APP_TITLE = "Чайная Лавка"
-BASE_URL = "http://127.0.0.1:8000"
+# Адрес API. При деплое задаётся переменной окружения TEA_BASE_URL
+# (например, TEA_BASE_URL=http://192.168.1.215) — код менять не нужно.
+BASE_URL = os.getenv("TEA_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 API_TEAS_URL = f"{BASE_URL}/api/teas/"
 API_IMAGES_URL = f"{BASE_URL}/api/tea-images/"
 REQUEST_TIMEOUT = 10.0

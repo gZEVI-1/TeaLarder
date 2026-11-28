@@ -1,0 +1,23 @@
+[Unit]
+Description=Tea Larder (Django) via Gunicorn
+After=network.target
+
+[Service]
+Type=simple
+User=gzevi
+Group=gzevi
+WorkingDirectory=/home/gzevi/tealarder
+EnvironmentFile=/home/gzevi/tealarder/.env
+ExecStart=/home/gzevi/tealarder/.venv/bin/gunicorn \
+    --workers 3 \
+    --bind 127.0.0.1:8000 \
+    --timeout 60 \
+    --graceful-timeout 30 \
+    --access-logfile - \
+    --error-logfile - \
+    tea_larder.wsgi:application
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
