@@ -65,8 +65,8 @@ class TeaImageViewSet(viewsets.ModelViewSet):
 
 
 def index_view(request):
-    """Витрина: список сортов."""
-    teas = Tea.objects.all()
+    """Витрина: список сортов (галерею подтягиваем заранее — без N+1)."""
+    teas = Tea.objects.prefetch_related("images").all()
     return render(request, "catalog/index.html", {"teas": teas})
 
 

@@ -8,12 +8,25 @@
 import io
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
+from django.urls import reverse
 from PIL import Image
-from rest_framework.test import APIClient
+from rest_framework.test import APIClient, APITestCase
 
 from Catalog.models import Tea, TeaImage
+
+# Общий набор стораджей для тестов с изображениями: файлы живут в памяти,
+# чтобы не засорять media/ и не зависеть от реальной файловой системы.
+IN_MEMORY_STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.InMemoryStorage",
+    },
+    "staticfiles": {
+        "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+    },
+}
 
 
 def png_upload(name: str, color: str = "red") -> SimpleUploadedFile:
@@ -22,16 +35,7 @@ def png_upload(name: str, color: str = "red") -> SimpleUploadedFile:
     return SimpleUploadedFile(name, buffer.getvalue(), content_type="image/png")
 
 
-@override_settings(
-    STORAGES={
-        "default": {
-            "BACKEND": "django.core.files.storage.InMemoryStorage",
-        },
-        "staticfiles": {
-            "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
-        },
-    }
-)
+@override_settings(STORAGES=IN_MEMORY_STORAGES)
 class TeaAdminApiTests(TestCase):
     def setUp(self):
         self.client = APIClient()
@@ -180,3 +184,191 @@ class TeaAdminApiTests(TestCase):
         response = client.delete(f"/api/teas/{self.tea.pk}/")
         self.assertIn(response.status_code, (401, 403))
         self.assertTrue(Tea.objects.filter(pk=self.tea.pk).exists())
+
+
+# ---------------------------------------------------------------------------
+# Модель: значения по умолчанию, строковое представление, сортировка,
+# валидаторы (этап 5).
+# ---------------------------------------------------------------------------
+
+
+class TeaModelTests(TestCase):
+    def test_defaults(self):
+        tea = Tea.objects.create(name="Сорт", place_of_purchase="Магазин")
+        self.assertTrue(tea.availability)
+        self.assertEqual(tea.tea_type, "other")
+        self.assertIsNone(tea.price)
+        self.assertIsNone(tea.mark)
+        self.assertIsNone(tea.year_of_harvest)
+
+    def test_str_contains_id_and_name(self):
+        tea = Tea.objects.create(name="Да Хун Пао", place_of_purchase="Чайный дом")
+        text = str(tea)
+        self.assertIn(str(tea.id), text)
+        self.assertIn("Да Хун Пао", text)
+
+    def test_ordering_by_id(self):
+        first = Tea.objects.create(name="первый", place_of_purchase="x")
+        second = Tea.objects.create(name="второй", place_of_purchase="x")
+        self.assertEqual(list(Tea.objects.all()), [first, second])
+
+    def test_price_cannot_be_negative(self):
+        tea = Tea(name="x", place_of_purchase="y", price="-1")
+        with self.assertRaises(ValidationError):
+            tea.full_clean()
+
+    def test_mark_must_be_between_0_and_10(self):
+        tea = Tea(name="x", place_of_purchase="y", mark="11")
+        with self.assertRaises(ValidationError):
+            tea.full_clean()
+
+    def test_year_of_harvest_range(self):
+        tea = Tea(name="x", place_of_purchase="y", year_of_harvest=1800)
+        with self.assertRaises(ValidationError):
+            tea.full_clean()
+
+    def test_year_of_harvest_valid(self):
+        tea = Tea(name="x", place_of_purchase="y", year_of_harvest=2024)
+        tea.full_clean()  # не должно бросать исключение
+        self.assertEqual(tea.year_of_harvest, 2024)
+
+
+# ---------------------------------------------------------------------------
+# API: пагинация, сортировка, права на чтение (этап 5).
+# ---------------------------------------------------------------------------
+
+
+class TeaApiPaginationTests(APITestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = get_user_model().objects.create_user(
+            username="pager", password="secret"
+        )
+        for index in range(1, 26):
+            Tea.objects.create(
+                name=f"Сорт {index}", place_of_purchase="магазин"
+            )
+
+    def setUp(self):
+        self.client.force_authenticate(self.user)
+
+    def test_default_page_size_is_20(self):
+        response = self.client.get(reverse("tea-list"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 25)
+        self.assertEqual(len(response.data["results"]), 20)
+
+    def test_page_size_up_to_max(self):
+        response = self.client.get(reverse("tea-list"), {"page_size": 500})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 25)
+        self.assertEqual(len(response.data["results"]), 25)
+
+    def test_invalid_page_size_is_ignored(self):
+        for bad in ("0", "abc"):
+            with self.subTest(page_size=bad):
+                response = self.client.get(
+                    reverse("tea-list"), {"page_size": bad}
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(len(response.data["results"]), 20)
+
+    def test_out_of_range_page_returns_404(self):
+        response = self.client.get(reverse("tea-list"), {"page": 999})
+        self.assertEqual(response.status_code, 404)
+
+    def test_results_are_ordered_by_id(self):
+        response = self.client.get(reverse("tea-list"), {"page_size": 500})
+        ids = [item["id"] for item in response.data["results"]]
+        self.assertEqual(ids, sorted(ids))
+
+
+class TeaApiPermissionTests(APITestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.tea = Tea.objects.create(
+            name="Доступ", place_of_purchase="магазин"
+        )
+
+    def test_anonymous_can_read(self):
+        client = APIClient()
+        response = client.get(reverse("tea-list"))
+        self.assertEqual(response.status_code, 200)
+        response = client.get(reverse("tea-detail", args=[self.tea.pk]))
+        self.assertEqual(response.status_code, 200)
+
+    def test_authenticated_can_write(self):
+        user = get_user_model().objects.create_user(
+            username="writer", password="secret"
+        )
+        client = APIClient()
+        client.force_authenticate(user)
+        response = client.post(
+            reverse("tea-list"),
+            {"name": "Новый", "place_of_purchase": "магазин"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201)
+
+
+# ---------------------------------------------------------------------------
+# Веб-витрина (этап 4 → тесты этапа 5).
+# ---------------------------------------------------------------------------
+
+
+@override_settings(STORAGES=IN_MEMORY_STORAGES)
+class VitrineViewTests(TestCase):
+    def setUp(self):
+        self.tea = Tea.objects.create(
+            name="Лун Цзин",
+            place_of_purchase="Чайный дом",
+            tea_type="green",
+            price="12.50",
+            mark="9.0",
+            year_of_harvest=2024,
+            place_of_harvest="Zhejiang",
+        )
+
+    def test_index_status_template_and_context(self):
+        response = self.client.get(reverse("index"))
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "catalog/index.html")
+        self.assertIn("teas", response.context)
+        self.assertContains(response, "Лун Цзин")
+
+    def test_index_uses_placeholder_when_no_photo(self):
+        response = self.client.get(reverse("index"))
+        self.assertContains(response, "placeholder.png")
+
+    def test_detail_status_template_and_context(self):
+        response = self.client.get(reverse("detail", args=[self.tea.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "catalog/tea_detail.html")
+        self.assertEqual(response.context["tea"], self.tea)
+        self.assertContains(response, "Лун Цзин")
+
+    def test_detail_missing_returns_404(self):
+        response = self.client.get(reverse("detail", args=[999999]))
+        self.assertEqual(response.status_code, 404)
+
+    def test_detail_shows_photo_instead_of_placeholder(self):
+        self.tea.photo = SimpleUploadedFile(
+            "photo.png", b"fake-image", content_type="image/png"
+        )
+        self.tea.save()
+        response = self.client.get(reverse("detail", args=[self.tea.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "placeholder.png")
+        self.assertTrue(response.context["tea"].photo.name.endswith("photo.png"))
+
+    def test_detail_renders_gallery(self):
+        TeaImage.objects.create(
+            tea=self.tea,
+            image=SimpleUploadedFile(
+                "gallery.png", b"fake-image", content_type="image/png"
+            ),
+        )
+        response = self.client.get(reverse("detail", args=[self.tea.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Галерея")
+        self.assertEqual(response.context["tea"].images.count(), 1)

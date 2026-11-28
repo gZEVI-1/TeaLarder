@@ -1,7 +1,7 @@
 """Админский десктоп-клиент «Чайного учёта»: таблица сортов.
 
 Отдельный процесс: Django не загружается, данные берутся из REST API.
-Карточная версия окна сохранена в ``desktop_admin.py`` как наработка
+Карточная версия окна сохранена в ``desktop_showcase.py`` как наработка
 для клиентской (витринной) части. Здесь из неё переиспользуются только
 транспортный слой (``TeaApi``, ``ApiError``), сборка сессии и словари
 русских подписей — никакой карточной вёрстки этот модуль не трогает.
@@ -19,6 +19,7 @@
 * подтверждения удаления и отдельных действий.
 
 Запуск:
+    python manage.py runserver
     .venv\\Scripts\\python.exe desktop_table.py
 """
 
@@ -45,7 +46,7 @@ import requests
 from dotenv import load_dotenv
 from PIL import Image, ImageOps
 
-from desktop_admin import (
+from desktop_showcase import (
     BASE_URL,
     REGION_LABELS,
     TEA_TYPE_LABELS,

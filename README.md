@@ -33,7 +33,8 @@
 - Массовые действия в Django Admin и десктопной таблице.
 - Импорт каталога из Excel в JSON/fixture.
 - Десктопная таблица `desktop_table.py` повторяет админку: все колонки `list_display`, сортировка по заголовкам, фильтры `list_filter` с количеством записей, поиск по `search_fields`, 12 массовых действий, создание/редактирование/удаление, быстрое переключение наличия, замена и очистка фото, inline-галерея. Массовое удаление подтверждается контрольным словом; файлы фото и галереи удаляются вместе с записью.
-- Карточный клиент `desktop_admin.py`: витрина для просмотра каталога.
+- Карточный клиент `desktop_showcase.py`: витрина для просмотра каталога.
+- Веб-витрина (Django Templates + Bootstrap): адаптивный каталог с карточками и детальная страница с фото и галереей.
 
 ## Варианты поставки (этап 7, запланировано)
 
@@ -100,6 +101,7 @@ python manage.py runserver
 python manage.py test Catalog
 ```
 
+- Витрина: <http://127.0.0.1:8000/>
 - Приложение: <http://127.0.0.1:8000/api/>
 - Админка: <http://127.0.0.1:8000/admin/>
 
@@ -107,7 +109,7 @@ python manage.py test Catalog
 
 ```bash
 python desktop_table.py
-python desktop_admin.py
+python desktop_showcase.py
 ```
 
 ## API
@@ -160,7 +162,7 @@ TeaLarder/
 ├── logos-design/         # логотипы
 ├── media/                # изображения (не в Git)
 ├── tea_larder/           # настройки и маршруты Django
-├── desktop_admin.py      # карточный клиент
+├── desktop_showcase.py   # карточный клиент и общий транспорт TeaApi
 ├── desktop_table.py      # таблица каталога: паритет с Django Admin
 ├── manage.py
 └── pyproject.toml

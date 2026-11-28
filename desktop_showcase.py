@@ -4,7 +4,9 @@
 этот модуль остаётся как карточная витрина и источник общего
 транспортного слоя (TeaApi, ApiError, PageResult).
 
-Запуск: .venv\\Scripts\\python.exe desktop_admin.py
+Запуск: 
+python manage.py runserver
+.venv\\Scripts\\python.exe desktop_showcase.py
 """
 import io
 import logging

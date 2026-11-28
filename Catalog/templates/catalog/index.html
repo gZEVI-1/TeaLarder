@@ -1,24 +1,59 @@
-<!doctype html>
-<html lang="ru">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Каталог чая</title>
-</head>
-<body>
-  <h1>Каталог чая</h1>
-  <p>Сортов: {{ teas|length }}</p>
+{% extends "catalog/base.html" %}
+{% load static %}
 
-  <ul>
+{% block title %}Каталог чая · Tea Larder{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+  <div>
+    <h1 class="h3 mb-1">Каталог чая</h1>
+    <p class="text-muted-tea mb-0">Всего в каталоге: {{ teas|length }}</p>
+  </div>
+</div>
+
+{% if teas %}
+  <div class="row row-cols-2 row-cols-md-3 row-cols-lg-4 row-cols-xl-5 g-3">
     {% for tea in teas %}
-      <li>
-        <a href="{% url 'detail' tea.pk %}">{{ tea.name }}</a>
-        — {{ tea.get_tea_type_display }}
-        {% if tea.get_place_of_harvest_display %}· {{ tea.get_place_of_harvest_display }}{% endif %}
-      </li>
-    {% empty %}
-      <li>Каталог пуст.</li>
+      <div class="col">
+        <article class="tea-card">
+          <a class="card-link" href="{% url 'detail' tea.pk %}">
+            <div class="tea-card-photo">
+              {% if tea.photo %}
+                <img src="{{ tea.photo.url }}" alt="{{ tea.name }}">
+              {% else %}
+                <img src="{% static 'catalog/placeholder.png' %}" alt="Нет фото">
+              {% endif %}
+            </div>
+            <div class="tea-card-body">
+              <div class="tea-card-title">{{ tea.name }}</div>
+              <div class="tea-card-sub">
+                {{ tea.get_tea_type_display }}
+                {% if tea.get_place_of_harvest_display %}· {{ tea.get_place_of_harvest_display }}{% endif %}
+              </div>
+              <div class="tea-card-meta d-flex justify-content-between align-items-center">
+                <span>
+                  {% if tea.price is not None %}
+                    <span class="price-value">{{ tea.price }} ₽</span>
+                  {% endif %}
+                  {% if tea.mark is not None %}
+                    <span class="mark-value ms-2">★ {{ tea.mark }}</span>
+                  {% endif %}
+                </span>
+                {% if tea.availability %}
+                  <span class="badge badge-available">В наличии</span>
+                {% else %}
+                  <span class="badge badge-unavailable">Нет</span>
+                {% endif %}
+              </div>
+            </div>
+          </a>
+        </article>
+      </div>
     {% endfor %}
-  </ul>
-</body>
-</html>
+  </div>
+{% else %}
+  <div class="text-center text-muted-tea py-5">
+    <p class="h4">Каталог пуст.</p>
+  </div>
+{% endif %}
+{% endblock %}
