@@ -1,7 +1,7 @@
 {% extends "catalog/base.html" %}
 {% load tea_tags %}
 
-{% block title %}Каталог чая · Tea Larder{% endblock %}
+{% block title %}Каталог чая · Чайная лавка{% endblock %}
 
 {% block content %}
 <header class="catalog-head d-flex flex-wrap justify-content-between align-items-end gap-3">
@@ -14,7 +14,7 @@
       <span>{{ total }} {{ total|plural:"сорт,сорта,сортов" }}</span>
       <span class="dot"></span>
       <svg class="icon icon-sm"><use href="#i-sort"/></svg>
-      <span>{{ sort_label }}{% if sort_reverse %} ↓{% else %} ↑{% endif %}</span>
+      <span>{{ sort_label }}{% if sort_reverse %} ▼{% else %} ▲{% endif %}</span>
     </p>
   </div>
 </header>
@@ -37,7 +37,7 @@
           <svg class="icon"><use href="#i-{{ option.icon }}"/></svg>
           <span>{{ option.label }}</span>
           {% if option.active %}
-            <span class="sort-arrow">{% if sort_reverse %}↓{% else %}↑{% endif %}</span>
+            <span class="sort-arrow">{% if sort_reverse %}▼{% else %}▲{% endif %}</span>
           {% endif %}
         </a>
       {% endfor %}
@@ -114,19 +114,11 @@
                   </div>
                   <div class="tea-card-footer">
                     {% if tea.price is not None %}
-                      <span class="price-value">{{ tea.price|floatformat:"-2" }} ₽</span>
+                      <span class="price-value">{{ tea.price|money }}</span>
                     {% else %}
                       <span class="price-empty">Без цены</span>
                     {% endif %}
-                    {% if tea.mark is not None %}
-                      <span class="mark-value">
-                        <svg class="icon"><use href="#i-star"/></svg>{{ tea.mark|floatformat:"-1" }}
-                      </span>
-                    {% else %}
-                      <span class="mark-value mark-empty">
-                        <svg class="icon"><use href="#i-star"/></svg>—
-                      </span>
-                    {% endif %}
+                    <span class="mark-value{% if tea.mark is None %} mark-empty{% endif %}">{{ tea.mark|mark }}</span>
                   </div>
                 </div>
               </a>

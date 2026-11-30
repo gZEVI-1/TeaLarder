@@ -1,16 +1,30 @@
-"""Шаблонные теги витрины: стоковые сцены и подписи к ним.
+"""Шаблонные теги витрины: стоковые сцены, подписи и форматирование чисел.
 
 Сцена выбирается по типу чая той же функцией, что и в десктоп-клиентах
 (``tea_art.motif_for_type``), поэтому карточка на сайте и в приложении
-показывают один и тот же рисунок для сорта без своего фото.
+показывают один и тот же рисунок для сорта без своего фото. Цена и оценка
+форматируются ``tea_format`` — теми же функциями, что в таблице и витрине.
 """
 
 from django import template
 from django.templatetags.static import static
 
 from tea_art import motif_for_type, motif_title
+from tea_format import format_mark, format_price
 
 register = template.Library()
+
+
+@register.filter
+def money(value) -> str:
+    """Цена с запятой и рублём, как в десктопе: «7,84 ₽»."""
+    return format_price(value)
+
+
+@register.filter
+def mark(value) -> str:
+    """Оценка со звёздочкой, как в карточном клиенте: «★ 9,9»."""
+    return format_mark(value)
 
 
 @register.simple_tag

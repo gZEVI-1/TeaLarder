@@ -507,6 +507,19 @@ class TeaFormatTests(TestCase):
         self.assertEqual(format_mark("9.9"), "★ 9,9")
         self.assertEqual(format_mark(None), "★ —")
 
+    def test_site_uses_same_formatting(self):
+        from Catalog.models import Tea
+
+        Tea.objects.create(
+            name="Тестовый сорт",
+            tea_type="green",
+            price="7.84",
+            mark="9.9",
+        )
+        response = self.client.get(reverse("index"))
+        self.assertContains(response, "7,84 ₽")
+        self.assertContains(response, "★ 9,9")
+
 
 class TeaBrandTests(TestCase):
     """Логотип и подписи: один источник для витрины, таблицы и сайта."""
@@ -529,3 +542,24 @@ class TeaBrandTests(TestCase):
             self.assertTrue(path.is_file(), f"нет ассета {path}")
             with path.open("rb") as handle:
                 self.assertEqual(handle.read(8), b"\x89PNG\r\n\x1a\n")
+
+    def test_index_uses_brand_logo_and_glyph(self):
+        from Catalog.models import Tea
+
+        Tea.objects.create(name="Лун Цзин", tea_type="green", mark="9.0")
+        response = self.client.get(reverse("index"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "catalog/brand/logo.png")
+        self.assertContains(response, "Чайная лавка")
+        self.assertNotContains(response, "Чайный учёт")
+        # Оценка на карточке — глиф «★», как в карточном клиенте.
+        self.assertContains(response, "★")
+
+    def test_detail_uses_brand_logo(self):
+        from Catalog.models import Tea
+
+        tea = Tea.objects.create(name="Да Хун Пао", tea_type="oolongNF")
+        response = self.client.get(reverse("detail", args=[tea.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "catalog/brand/favicon.png")
+        self.assertContains(response, "Чайная лавка")

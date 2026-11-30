@@ -1,7 +1,7 @@
 {% extends "catalog/base.html" %}
 {% load tea_tags %}
 
-{% block title %}{{ tea.name }} · Tea Larder{% endblock %}
+{% block title %}{{ tea.name }} · Чайная лавка{% endblock %}
 
 {% block content %}
 <nav aria-label="breadcrumb" class="mb-3">
@@ -80,7 +80,7 @@
           <dt>Цена</dt>
           <dd>
             {% if tea.price is not None %}
-              <span class="price-value">{{ tea.price|floatformat:"-2" }} ₽</span>
+              <span class="price-value">{{ tea.price|money }}</span>
             {% else %}—{% endif %}
           </dd>
         </div>
@@ -89,7 +89,7 @@
           <dt>Оценка</dt>
           <dd>
             {% if tea.mark is not None %}
-              <span class="mark-value">{{ tea.mark|floatformat:"-1" }} из 10</span>
+              <span class="mark-value">{{ tea.mark|mark }} из 10</span>
             {% else %}—{% endif %}
           </dd>
         </div>
