@@ -10,18 +10,25 @@
 | Пользователь | `gzevi` (в группе `sudo`) |
 | Каталог проекта | `/home/gzevi/tealarder` |
 | Gunicorn | `127.0.0.1:8000` |
-| Nginx | `:80`, `server_name 192.168.1.215` |
+| Nginx | `:80` (catch-all; TLS терминирует Synology) |
 
 > Сервер находится в локальной сети за NAS (`178.45.44.17:8443` — это SSH-прыжок,
 > не веб-порт). Для доступа из интернета понадобится проброс порта 80/443
 > на `192.168.1.215` на роутере/NAS. Пока достаточно LAN-адреса.
 
+> Если Debian работает виртуальной машиной в Synology VMM — сначала
+> прочитайте [synology.md](synology.md): сеть VM, reverse proxy, DDNS,
+> сертификат и firewall.
+
 ---
 
 ## 0. Что установить (сейчас не установлено)
 
-На сервере есть `python3` и `git`, но **нет** `python3-venv`, `pip`, `nginx`,
-`sqlite3`, `ufw`. Установка требует пароля sudo, поэтому выполните сами:
+> На текущей VM пакеты уже установлены (nginx, Docker, ufw, `python3-venv`,
+> `pip3`, `sqlite3`) — этот раздел нужен для чистого сервера.
+
+На чистом Debian есть `python3` и `git`, но **нет** `python3-venv`, `pip`,
+`nginx`, `sqlite3`, `ufw`. Установка требует пароля sudo, поэтому выполните сами:
 
 ```bash
 sudo apt update
@@ -187,7 +194,8 @@ sudo ufw status
 
 ```bash
 cd /home/gzevi/tealarder
-git pull                       # или scp/rsync
+# Сервер — не git-копия: обновляем scp/rsync с ПК.
+# git pull работает только если сервер клонирован из репозитория.
 .venv/bin/pip install -r requirements.txt
 .venv/bin/python manage.py migrate
 .venv/bin/python manage.py collectstatic --noinput
@@ -203,3 +211,32 @@ sudo systemctl restart tealarder
 - Docker-образ и `docker-compose` — этап 7 (`docs/new/Releases.md`).
 - Роли `viewer`/`admin`/`superuser` и защита API по правам — этап 7.
 - Проброс портов на NAS для внешнего доступа.
+
+---
+
+## 11. Фактическое состояние (2026-12-01)
+
+Развёрнуто на `debian` (`/home/gzevi/tealarder`):
+
+- gunicorn (`tealarder.service`) — 3 воркера, `127.0.0.1:8000`;
+- nginx — сайт `tealarder`, статика и медиа раздаются напрямую;
+- БД: 101 сорт, 5 изображений галереи;
+- `collectstatic` — 158 файлов;
+- внешний вход: <https://tea-larder.duckdns.org/> (reverse proxy Synology).
+
+Сделано при доработке:
+
+- `chmod o+x /home/gzevi` — иначе nginx (`www-data`) не мог пройти в каталог
+  и статика/медиа отдавали **403**; каталоги `media` приведены к `755`.
+- Создан API-пользователь `api` (не staff), его логин/пароль записаны в `.env`
+  сервера (`TEA_API_USER` / `TEA_API_PASSWORD`).
+- Клиенты на ПК переведены на сервер: `TEA_BASE_URL`, `TEA_API_*`,
+  `TEA_CA_BUNDLE=deploy/tealarder-selfsigned.crt`.
+
+Известное ограничение: сертификат **самоподписанный** (CN=tea-larder.duckdns.org).
+Клиенты проверяют его по `TEA_CA_BUNDLE`; браузеры пока показывают
+предупреждение. Для Let's Encrypt нужен доступный извне порт 80 (сейчас
+закрыт) — см. [synology.md](synology.md), § 5.2.
+
+Сервер — не git-репозиторий (скопирован scp). Обновления — `scp`/`rsync`,
+либо переклонировать проект и перенести `.env`/`db.sqlite3`/`media`.
