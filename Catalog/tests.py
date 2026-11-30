@@ -7,11 +7,14 @@
 
 import io
 
+from datetime import timedelta
+
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 from PIL import Image
 from rest_framework.test import APIClient, APITestCase
 
@@ -336,9 +339,79 @@ class VitrineViewTests(TestCase):
         self.assertIn("teas", response.context)
         self.assertContains(response, "Лун Цзин")
 
-    def test_index_uses_placeholder_when_no_photo(self):
+    def test_index_uses_stock_photo_when_no_photo(self):
         response = self.client.get(reverse("index"))
-        self.assertContains(response, "placeholder.png")
+        # Своей фотографии нет — подставляется стоковая сцена по типу чая.
+        self.assertContains(response, "catalog/stock/green.jpg")
+        self.assertNotContains(response, "placeholder.png")
+
+    def test_index_default_sort_is_newest_first(self):
+        fresh = Tea.objects.create(
+            name="Свежий", place_of_purchase="магазин", tea_type="red"
+        )
+        old = Tea.objects.create(
+            name="Старый", place_of_purchase="магазин", tea_type="red"
+        )
+        # auto_now_add игнорирует переданное значение — дату правим запросом.
+        Tea.objects.filter(pk=old.pk).update(
+            created_at=timezone.now() - timedelta(days=30)
+        )
+        response = self.client.get(reverse("index"))
+        teas = list(response.context["teas"])
+        self.assertEqual(teas[0], fresh)
+        self.assertEqual(teas[-1], old)
+        self.assertEqual(response.context["sort_key"], "created_at")
+        self.assertTrue(response.context["sort_reverse"])
+
+    def test_index_sorts_by_name_ascending(self):
+        Tea.objects.create(name="Ассам", place_of_purchase="магазин")
+        response = self.client.get(reverse("index"), {"sort": "name", "dir": "asc"})
+        names = [tea.name for tea in response.context["teas"]]
+        self.assertEqual(names, sorted(names, key=str.casefold))
+
+    def test_index_sorts_by_price_descending_with_empty_last(self):
+        Tea.objects.create(
+            name="Дорогой", place_of_purchase="магазин", price="99.00"
+        )
+        Tea.objects.create(
+            name="Без цены", place_of_purchase="магазин", price=None
+        )
+        response = self.client.get(
+            reverse("index"), {"sort": "price", "dir": "desc"}
+        )
+        prices = [tea.price for tea in response.context["teas"]]
+        self.assertEqual(prices[0], 99)
+        self.assertIsNone(prices[-1])
+
+    def test_index_ignores_unknown_sort_parameters(self):
+        response = self.client.get(
+            reverse("index"), {"sort": ";;", "dir": "sideways"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["sort_key"], "created_at")
+        self.assertTrue(response.context["sort_reverse"])
+
+    def test_index_mark_sort_puts_unrated_last(self):
+        Tea.objects.create(
+            name="Без оценки", place_of_purchase="магазин", mark=None
+        )
+        response = self.client.get(
+            reverse("index"), {"sort": "mark", "dir": "desc"}
+        )
+        marks = [tea.mark for tea in response.context["teas"]]
+        self.assertEqual(marks[0], 9)
+        self.assertIsNone(marks[-1])
+
+    def test_sort_panel_marks_active_field_and_toggles_direction(self):
+        response = self.client.get(
+            reverse("index"), {"sort": "price", "dir": "asc"}
+        )
+        options = {item["key"]: item for item in response.context["sort_options"]}
+        self.assertTrue(options["price"]["active"])
+        # Повторный клик по активному полю переворачивает направление.
+        self.assertIn("dir=desc", options["price"]["url"])
+        self.assertFalse(options["name"]["active"])
+        self.assertIn("dir=asc", options["name"]["url"])
 
     def test_detail_status_template_and_context(self):
         response = self.client.get(reverse("detail", args=[self.tea.pk]))
@@ -372,3 +445,49 @@ class VitrineViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Галерея")
         self.assertEqual(response.context["tea"].images.count(), 1)
+
+
+class TeaArtTests(TestCase):
+    """Общая графика: десктоп и сайт должны получать один и тот же рисунок."""
+
+    def test_stock_photo_size_and_motif_mapping(self):
+        from tea_art import MOTIF_TITLES, motif_for_type, stock_photo
+
+        image = stock_photo("puerSHU", 320, 240)
+        self.assertEqual(image.size, (320, 240))
+        self.assertEqual(image.mode, "RGB")
+        self.assertEqual(motif_for_type("oolongGaba"), "oolong")
+        # Идентификатор сцены можно передать вместо кода типа — без двойного
+        # преобразования (иначе «puer» превращался бы в «other»).
+        self.assertEqual(motif_for_type("oolong"), "oolong")
+        self.assertEqual(motif_for_type(None), "other")
+        self.assertEqual(len(MOTIF_TITLES), 9)
+
+    def test_icon_is_transparent_where_empty(self):
+        from tea_art import icon
+
+        image = icon("leaf", 24, "#2A3122")
+        self.assertEqual(image.size, (24, 24))
+        self.assertEqual(image.mode, "RGBA")
+        self.assertEqual(image.getpixel((0, 0))[3], 0)
+        colors = image.getcolors(maxcolors=24 * 24) or []
+        self.assertTrue(
+            any(alpha > 200 for _count, (_r, _g, _b, alpha) in colors)
+        )
+
+    def test_icon_symbols_cover_all_icons(self):
+        from tea_art import ICONS, icon_symbols
+
+        markup = icon_symbols()
+        for name in ICONS:
+            self.assertIn(f'id="i-{name}"', markup)
+        self.assertIn("currentColor", markup)
+
+    def test_plural_filter(self):
+        from Catalog.templatetags.tea_tags import plural
+
+        self.assertEqual(plural(1, "сорт,сорта,сортов"), "сорт")
+        self.assertEqual(plural(3, "сорт,сорта,сортов"), "сорта")
+        self.assertEqual(plural(11, "сорт,сорта,сортов"), "сортов")
+        self.assertEqual(plural(21, "сорт,сорта,сортов"), "сорт")
+        self.assertEqual(plural(104, "сорт,сорта,сортов"), "сорта")
