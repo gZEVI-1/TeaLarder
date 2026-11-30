@@ -21,7 +21,6 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from functools import lru_cache
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import parse_qs, urljoin, urlparse
 
@@ -32,13 +31,15 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageTk
 
 from tea_art import icon as art_icon
 from tea_art import motif_for_type, stock_photo
+from tea_brand import BRAND_NAME, BRAND_TAGLINE, logo_image
+from tea_format import format_mark, format_price
 
 # .env читаем до BASE_URL: адрес API и учётные данные берутся из него,
 # а не только из окружения процесса.
 ENV_PATH = Path(__file__).resolve().parent / ".env"
 load_dotenv(ENV_PATH)
 
-APP_TITLE = "Чайная Лавка"
+APP_TITLE = BRAND_NAME
 # Адрес API. Задаётся TEA_BASE_URL в .env или окружении:
 # локально — http://127.0.0.1:8000, сервер — https://tea-larder.duckdns.org.
 BASE_URL = os.getenv("TEA_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
@@ -84,11 +85,6 @@ COLOR_ERROR_SOFT = "#F8E7E2"
 COLOR_SCROLL = "#D9CDB7"
 COLOR_SCROLL_HOVER = "#C7B99F"
 
-LOGO_PATH = (
-    Path(__file__).resolve().parent
-    / "logos-design"
-    / "sologo-aitools-bgremover-trimmed.png"
-)
 LOGO_SIZE = 42
 
 CARD_MIN_WIDTH = 210
@@ -661,23 +657,6 @@ def shorten(value: str | None, limit: int) -> str:
     return text[: limit - 1].rstrip() + "…"
 
 
-def format_price(value) -> str:
-    try:
-        number = Decimal(str(value))
-    except (InvalidOperation, TypeError, ValueError):
-        return "—"
-    text = f"{number:.2f}".rstrip("0").rstrip(".")
-    return text.replace(".", ",") + " ₽"
-
-
-def format_mark(value) -> str:
-    try:
-        number = Decimal(str(value))
-    except (InvalidOperation, TypeError, ValueError):
-        return "★ —"
-    return "★ " + f"{number:.1f}".rstrip("0").rstrip(".").replace(".", ",")
-
-
 def to_number(value) -> float | None:
     """Число из ответа API («12.50») или None, если значения нет."""
     if value is None:
@@ -706,23 +685,6 @@ def parse_datetime(value: str | None) -> datetime | None:
 def format_date(value: str | None) -> str:
     parsed = parse_datetime(value)
     return parsed.strftime("%d.%m.%Y") if parsed else "—"
-
-
-@lru_cache(maxsize=4)
-def logo_image(size: int) -> Image.Image | None:
-    """Левая (светлая) версия лого из logos-design, обрезанная до значка."""
-    try:
-        with Image.open(LOGO_PATH) as source:
-            image = source.convert("RGBA")
-    except (OSError, ValueError):
-        LOGGER.warning("Лого не найдено: %s", LOGO_PATH)
-        return None
-
-    tile = image.crop((0, 0, image.width // 2, image.height))
-    bbox = tile.getchannel("A").getbbox()
-    if bbox:
-        tile = tile.crop(bbox)
-    return tile.resize((size, size), Image.Resampling.LANCZOS)
 
 
 @lru_cache(maxsize=64)
@@ -960,7 +922,7 @@ class TeaAdminApp(ctk.CTk):
 
         ctk.CTkLabel(
             brand,
-            text="Чайная лавка",
+            text=BRAND_NAME,
             font=(FONT, 16, "bold"),
             text_color=COLOR_TEXT,
             anchor="w",
@@ -968,7 +930,7 @@ class TeaAdminApp(ctk.CTk):
 
         ctk.CTkLabel(
             brand,
-            text="коллекция и учёт",
+            text=BRAND_TAGLINE,
             font=(FONT, 11),
             text_color=COLOR_MUTED,
             anchor="w",

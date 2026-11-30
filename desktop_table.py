@@ -62,8 +62,10 @@ from desktop_showcase import (
     rounded_mask,
 )
 from tea_art import motif_for_type, stock_photo
+from tea_brand import BRAND_NAME, logo_image
+from tea_format import format_mark, format_price
 
-APP_TITLE = "Чайная лавка · администрирование"
+APP_TITLE = f"{BRAND_NAME} · администрирование"
 
 # Сколько записей забираем у сервера за один запрос. Совпадает с
 # Catalog.pagination.TeaPagination.max_page_size: сервер больше не отдаст.
@@ -176,6 +178,12 @@ FACET_ICONS = {
     "place_of_purchase": "tag",
     "name": "leaf",
 }
+
+# Эмодзи-глифы повторяют карточную витрину: наличие — галочка, оценка — звезда
+# (см. tea_format.format_mark). Treeview — текст, поэтому цвета задаёт тег
+# строки, а не отдельная ячейка.
+AVAILABLE_GLYPH = "✓ Да"
+UNAVAILABLE_GLYPH = "Нет"
 
 # Поля, которые переносятся при копировании записи.
 COPY_FIELDS = (
@@ -344,16 +352,6 @@ def _to_decimal(value) -> Decimal | None:
         return Decimal(str(value))
     except (InvalidOperation, TypeError, ValueError):
         return None
-
-
-def format_price(value) -> str:
-    number = _to_decimal(value)
-    return "—" if number is None else f"{number:.2f}".replace(".", ",")
-
-
-def format_mark(value) -> str:
-    number = _to_decimal(value)
-    return "—" if number is None else f"{number:.1f}".replace(".", ",")
 
 
 def format_created(value) -> str:
@@ -554,15 +552,37 @@ class TeaTableApp(ctk.CTk):
         brand = ctk.CTkFrame(header, fg_color="transparent")
         brand.grid(row=0, column=0, padx=(20, 16), pady=12, sticky="w")
 
-        ctk.CTkLabel(
-            brand,
-            text="",
-            image=ctk_icon("leaf", 30, COLOR_ACCENT),
-        ).grid(row=0, column=0, rowspan=2, padx=(0, 10))
+        # Логотип тот же, что в карточной витрине и на сайте. Ссылку на
+        # картинку держим в self: Tk не хранит Python-объект сам.
+        logo_picture = logo_image(38)
+        if logo_picture is not None:
+            self._logo_asset = logo_picture
+            self._logo_ctk = ctk.CTkImage(
+                light_image=logo_picture,
+                size=(38, 38),
+            )
+            logo = ctk.CTkLabel(
+                brand,
+                text="",
+                image=self._logo_ctk,
+                fg_color="transparent",
+            )
+        else:
+            logo = ctk.CTkLabel(
+                brand,
+                text="Ч",
+                width=34,
+                height=34,
+                corner_radius=11,
+                fg_color=COLOR_ACCENT,
+                text_color="#FFFFFF",
+                font=(FONT, 16, "bold"),
+            )
+        logo.grid(row=0, column=0, rowspan=2, padx=(0, 10))
 
         ctk.CTkLabel(
             brand,
-            text="Чайная лавка",
+            text=BRAND_NAME,
             font=(FONT, 16, "bold"),
             text_color=COLOR_TEXT,
             anchor="w",
@@ -1475,7 +1495,7 @@ class TeaTableApp(ctk.CTk):
         return (
             "☑" if checked else "☐",
             str(tea.get("id", "")),
-            "Да" if tea.get("availability") else "Нет",
+            AVAILABLE_GLYPH if tea.get("availability") else UNAVAILABLE_GLYPH,
             TEA_TYPE_LABELS.get(tea.get("tea_type"), tea.get("tea_type") or "—"),
             tea.get("name") or "—",
             tea.get("place_of_purchase") or "—",
