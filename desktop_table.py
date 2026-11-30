@@ -32,7 +32,7 @@ import queue
 import threading
 import tkinter as tk
 import webbrowser
-from collections import Counter
+from collections import Counter, OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -44,19 +44,24 @@ from urllib.parse import unquote, urlparse
 import customtkinter as ctk
 import requests
 from dotenv import load_dotenv
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ImageTk
 
 from desktop_showcase import (
     BASE_URL,
     REGION_LABELS,
     TEA_TYPE_LABELS,
+    TLS_VERIFY,
     ApiError,
     TeaApi,
     build_session,
+    cover_image,
+    ctk_icon,
     media_url,
     parse_datetime,
     plural_tea,
+    rounded_mask,
 )
+from tea_art import motif_for_type, stock_photo
 
 APP_TITLE = "Чайная лавка · администрирование"
 
@@ -133,6 +138,18 @@ COLUMNS = (
     ("images", "Галерея", 92, "center", False, True),
 )
 
+# Колонка «Фото» заменена миниатюрой в дереве (#0), поэтому в values её нет:
+# сортировка по наличию снимка осталась, а лишняя галочка убрана.
+VISIBLE_COLUMNS = tuple(
+    column for column in COLUMNS if column[0] != "photo"
+)
+
+# Миниатюра в строке: своё фото сорта или стоковая сцена его типа чая.
+THUMB_SIZE = (66, 40)
+THUMB_RADIUS = 7
+THUMB_CACHE_LIMIT = 400
+ROW_HEIGHT = 46
+
 # Порядок повторяет list_filter из Catalog/admin.py.
 FILTER_FACETS = (
     ("availability", "Наличие"),
@@ -148,6 +165,17 @@ PRESET_OPTIONS = (
     ("old", "Старые"),
     ("no_harvest_date", "Без года сбора"),
 )
+
+# Иконки заголовков фильтров: те же, что в боковой панели витрины.
+FACET_ICONS = {
+    "availability": "check",
+    "preset": "filter",
+    "tea_type": "cup",
+    "place_of_harvest": "pin",
+    "year_of_harvest": "calendar",
+    "place_of_purchase": "tag",
+    "name": "leaf",
+}
 
 # Поля, которые переносятся при копировании записи.
 COPY_FIELDS = (
@@ -473,6 +501,18 @@ class TeaTableApp(ctk.CTk):
         self._checked_ids: set[int] = set()
         self._focused_id: int | None = None
 
+        # Миниатюры строк: стоковые сцены рисуются локально, свои фото
+        # докачиваются в фоне и подставляются по мере готовности.
+        self._thumbs: OrderedDict[str, ImageTk.PhotoImage] = OrderedDict()
+        self._thumb_pending: set[str] = set()
+        self._thumb_queue: queue.Queue = queue.Queue()
+        for index in range(2):
+            threading.Thread(
+                target=self._thumb_worker,
+                daemon=True,
+                name=f"tea-thumb-{index}",
+            ).start()
+
         # Состояние загрузки
         self._busy = False
         self._load_token = 0
@@ -516,11 +556,17 @@ class TeaTableApp(ctk.CTk):
 
         ctk.CTkLabel(
             brand,
+            text="",
+            image=ctk_icon("leaf", 30, COLOR_ACCENT),
+        ).grid(row=0, column=0, rowspan=2, padx=(0, 10))
+
+        ctk.CTkLabel(
+            brand,
             text="Чайная лавка",
             font=(FONT, 16, "bold"),
             text_color=COLOR_TEXT,
             anchor="w",
-        ).grid(row=0, column=0, sticky="w")
+        ).grid(row=0, column=1, sticky="w")
 
         ctk.CTkLabel(
             brand,
@@ -528,7 +574,7 @@ class TeaTableApp(ctk.CTk):
             font=(FONT, 11),
             text_color=COLOR_MUTED,
             anchor="w",
-        ).grid(row=1, column=0, sticky="w")
+        ).grid(row=1, column=1, sticky="w")
 
         search_box = ctk.CTkFrame(header, fg_color="transparent")
         search_box.grid(row=0, column=1, sticky="ew", padx=(4, 12), pady=14)
@@ -565,13 +611,14 @@ class TeaTableApp(ctk.CTk):
             header,
             "Добавить",
             self._open_create,
-            width=104,
+            width=118,
             primary=True,
+            icon="plus",
         )
         self.create_button.grid(row=0, column=2, padx=(0, 8), pady=14)
 
         self.edit_button = self._header_button(
-            header, "Изменить", self._open_edit, width=104
+            header, "Изменить", self._open_edit, width=120, icon="pencil"
         )
         self.edit_button.grid(row=0, column=3, padx=(0, 8), pady=14)
 
@@ -579,7 +626,8 @@ class TeaTableApp(ctk.CTk):
             header,
             "Наличие",
             self._toggle_availability,
-            width=152,
+            width=168,
+            icon="check",
         )
         self.availability_button.grid(row=0, column=4, padx=(0, 8), pady=14)
 
@@ -587,13 +635,19 @@ class TeaTableApp(ctk.CTk):
             header,
             "Удалить",
             self._delete_from_ui,
-            width=96,
+            width=118,
             danger=True,
+            icon="trash",
         )
         self.delete_button.grid(row=0, column=5, padx=(0, 8), pady=14)
 
         self.refresh_button = self._header_button(
-            header, "Обновить (F5)", self.refresh, width=136, primary=True
+            header,
+            "Обновить (F5)",
+            self.refresh,
+            width=160,
+            primary=True,
+            icon="refresh",
         )
         self.refresh_button.grid(row=0, column=6, padx=(0, 20), pady=14)
 
@@ -614,6 +668,7 @@ class TeaTableApp(ctk.CTk):
         width: int,
         primary: bool = False,
         danger: bool = False,
+        icon: str | None = None,
     ) -> ctk.CTkButton:
         if primary:
             fg, hover, text_color = COLOR_ACCENT, COLOR_ACCENT_HOVER, "#FFFFFF"
@@ -632,6 +687,8 @@ class TeaTableApp(ctk.CTk):
             hover_color=hover,
             text_color=text_color,
             font=(FONT, 12, "bold" if primary else "normal"),
+            image=ctk_icon(icon, 16, text_color) if icon else None,
+            compound="left",
             state="normal",
         )
 
@@ -676,13 +733,15 @@ class TeaTableApp(ctk.CTk):
             toolbar,
             text="Выполнить",
             command=self._execute_action,
-            width=112,
+            width=126,
             height=32,
             corner_radius=16,
             fg_color=COLOR_ACCENT,
             hover_color=COLOR_ACCENT_HOVER,
             text_color="#FFFFFF",
             font=(FONT, 11, "bold"),
+            image=ctk_icon("check", 15, "#FFFFFF"),
+            compound="left",
             state="disabled",
         )
         self.action_button.grid(row=0, column=2, padx=(0, 18))
@@ -691,13 +750,15 @@ class TeaTableApp(ctk.CTk):
             toolbar,
             text="Фильтры ▴",
             command=self._toggle_filter_panel,
-            width=136,
+            width=150,
             height=32,
             corner_radius=16,
             fg_color=COLOR_CHIP,
             hover_color=COLOR_CHIP_HOVER,
             text_color=COLOR_TEXT,
             font=(FONT, 11),
+            image=ctk_icon("filter", 15, COLOR_TEXT),
+            compound="left",
         )
         self.filter_button.grid(row=0, column=3, padx=(0, 8))
 
@@ -705,13 +766,15 @@ class TeaTableApp(ctk.CTk):
             toolbar,
             text="Сбросить",
             command=self._reset_filters,
-            width=96,
+            width=112,
             height=32,
             corner_radius=16,
             fg_color=COLOR_CHIP,
             hover_color=COLOR_CHIP_HOVER,
             text_color=COLOR_TEXT,
             font=(FONT, 11),
+            image=ctk_icon("close", 14, COLOR_TEXT),
+            compound="left",
             state="disabled",
         )
         self.reset_filters_button.grid(row=0, column=4, padx=(0, 8))
@@ -828,6 +891,8 @@ class TeaTableApp(ctk.CTk):
                 font=(FONT, 10),
                 text_color=COLOR_MUTED,
                 anchor="w",
+                image=ctk_icon(FACET_ICONS.get(key, "filter"), 12, COLOR_MUTED),
+                compound="left",
             ).grid(row=0, column=0, sticky="w")
 
             combo = ctk.CTkComboBox(
@@ -898,7 +963,7 @@ class TeaTableApp(ctk.CTk):
             background=COLOR_SURFACE,
             fieldbackground=COLOR_SURFACE,
             foreground=COLOR_TEXT,
-            rowheight=32,
+            rowheight=ROW_HEIGHT,
             borderwidth=0,
             font=(FONT, 10),
         )
@@ -922,12 +987,27 @@ class TeaTableApp(ctk.CTk):
 
         self.tree = ttk.Treeview(
             wrapper,
-            columns=[column[0] for column in COLUMNS],
-            show="headings",
+            columns=[column[0] for column in VISIBLE_COLUMNS],
+            show="tree headings",
             selectmode="extended",
             style="Admin.Treeview",
         )
-        for key, heading, width, anchor, stretch, sortable in COLUMNS:
+        # Колонка #0 — миниатюра: единственное место Treeview, где живёт
+        # картинка, поэтому фото уходит туда, а не в отдельную колонку.
+        self.tree.heading(
+            "#0",
+            text="Фото",
+            anchor="center",
+            command=lambda: self._on_heading("photo"),
+        )
+        self.tree.column(
+            "#0",
+            width=THUMB_SIZE[0] + 16,
+            minwidth=THUMB_SIZE[0] + 16,
+            stretch=False,
+            anchor="center",
+        )
+        for key, heading, width, anchor, stretch, sortable in VISIBLE_COLUMNS:
             command = (
                 self._toggle_page_checks
                 if key == "check"
@@ -981,6 +1061,7 @@ class TeaTableApp(ctk.CTk):
             text_color=COLOR_MUTED,
             fg_color=COLOR_SURFACE,
             justify="center",
+            compound="top",
         )
 
     def _build_footer(self) -> None:
@@ -1400,7 +1481,6 @@ class TeaTableApp(ctk.CTk):
             tea.get("place_of_purchase") or "—",
             format_price(tea.get("price")),
             format_mark(tea.get("mark")),
-            "✓" if tea.get("photo") else "",
             REGION_LABELS.get(
                 tea.get("place_of_harvest"), tea.get("place_of_harvest") or "—"
             ),
@@ -1486,6 +1566,8 @@ class TeaTableApp(ctk.CTk):
                 "",
                 "end",
                 iid=iid,
+                text="",
+                image=self._row_thumb(tea),
                 values=self._row_values(tea),
                 tags=self._row_tags(tea, start + offset),
             )
@@ -1520,7 +1602,7 @@ class TeaTableApp(ctk.CTk):
         )
 
     def _update_headings(self) -> None:
-        for key, heading, _width, _anchor, _stretch, sortable in COLUMNS:
+        for key, heading, _width, _anchor, _stretch, sortable in VISIBLE_COLUMNS:
             if key == "check":
                 continue
             if sortable and key == self._sort_column:
@@ -1528,6 +1610,11 @@ class TeaTableApp(ctk.CTk):
             else:
                 arrow = ""
             self.tree.heading(key, text=heading + arrow)
+        # Миниатюра сортируется по наличию своего фото — как раньше колонка «Фото».
+        photo_arrow = ""
+        if self._sort_column == "photo":
+            photo_arrow = " ▼" if self._sort_reverse else " ▲"
+        self.tree.heading("#0", text="Фото" + photo_arrow)
         self._update_check_heading()
 
     def _update_check_heading(self) -> None:
@@ -1555,11 +1642,124 @@ class TeaTableApp(ctk.CTk):
         self.result_label.configure(text=text)
 
     def _show_empty(self, text: str) -> None:
-        self.empty_label.configure(text=text)
+        self.empty_label.configure(
+            text=text,
+            image=ctk_icon("search" if self._teas else "leaf", 44, COLOR_CHIP_HOVER),
+        )
         self.empty_label.place(relx=0.5, rely=0.5, anchor="center")
 
     def _hide_empty(self) -> None:
         self.empty_label.place_forget()
+
+    # ------------------------------------------------------------ миниатюры
+
+    def _row_thumb(self, tea: dict) -> ImageTk.PhotoImage | None:
+        """Миниатюра строки: стоковая сцена сразу, своё фото — по готовности."""
+        url = media_url(tea.get("photo"))
+        if url:
+            cached = self._thumbs.get(url)
+            if cached is not None:
+                self._thumbs.move_to_end(url)
+                return cached
+            self._request_row_thumb(url, tea)
+        return self._stock_thumb(tea)
+
+    def _stock_thumb(self, tea: dict) -> ImageTk.PhotoImage | None:
+        motif = motif_for_type(tea.get("tea_type"))
+        key = "__stock__" + motif
+        cached = self._thumbs.get(key)
+        if cached is not None:
+            self._thumbs.move_to_end(key)
+            return cached
+        try:
+            image = stock_photo(motif, *THUMB_SIZE).convert("RGBA")
+            if THUMB_RADIUS > 0:
+                image.putalpha(rounded_mask(*THUMB_SIZE, THUMB_RADIUS))
+            photo = ImageTk.PhotoImage(image, master=self)
+        except (tk.TclError, ValueError):
+            return None
+        return self._store_thumb(key, photo)
+
+    def _store_thumb(
+        self,
+        key: str,
+        photo: ImageTk.PhotoImage,
+    ) -> ImageTk.PhotoImage:
+        self._thumbs[key] = photo
+        self._thumbs.move_to_end(key)
+        while len(self._thumbs) > THUMB_CACHE_LIMIT:
+            self._thumbs.popitem(last=False)
+        return photo
+
+    def _request_row_thumb(self, url: str, tea: dict) -> None:
+        if url in self._thumb_pending:
+            return
+        self._thumb_pending.add(url)
+        self._thumb_queue.put((url, tea_int_id(tea)))
+
+    def _thumb_worker(self) -> None:
+        session = build_session()
+        session.headers.update(self.session.headers)
+        session.auth = self.session.auth
+        while True:
+            task = self._thumb_queue.get()
+            if task is None:
+                return
+            url, tea_id = task
+            image = self._fetch_thumb(session, url)
+            self._post(
+                lambda url=url, tea_id=tea_id, image=image: self._finish_thumb(
+                    url, tea_id, image
+                )
+            )
+
+    @staticmethod
+    def _fetch_thumb(session: requests.Session, url: str) -> Image.Image | None:
+        try:
+            response = session.get(url, timeout=8)
+            response.raise_for_status()
+            image = Image.open(io.BytesIO(response.content))
+            # JPEG декодируется сразу в уменьшенном масштабе: 4000×3000
+            # ради 66×40 в память не грузим.
+            try:
+                image.draft("RGB", (THUMB_SIZE[0] * 6, THUMB_SIZE[1] * 6))
+            except (OSError, ValueError):
+                pass
+            image.load()
+        except Exception:
+            return None
+        try:
+            return cover_image(image, *THUMB_SIZE)
+        except Exception:
+            return None
+
+    def _finish_thumb(
+        self,
+        url: str,
+        tea_id: int | None,
+        image: Image.Image | None,
+    ) -> None:
+        self._thumb_pending.discard(url)
+        if image is None:
+            return
+        try:
+            rounded = image.convert("RGBA")
+            if THUMB_RADIUS > 0:
+                rounded.putalpha(rounded_mask(*THUMB_SIZE, THUMB_RADIUS))
+            photo = ImageTk.PhotoImage(rounded, master=self)
+        except (tk.TclError, ValueError):
+            return
+        self._store_thumb(url, photo)
+
+        tea = self._by_id.get(tea_id) if tea_id is not None else None
+        if tea is None:
+            return
+        iid = tea_key(tea)
+        try:
+            if self.tree.exists(iid):
+                self.tree.item(iid, image=photo)
+        except tk.TclError:
+            pass
 
     # --------------------------------------------------------------- фильтры
 
@@ -1792,13 +1992,15 @@ class TeaTableApp(ctk.CTk):
 
     @staticmethod
     def _column_key(column: str) -> str | None:
-        """Превращает '#9' из Treeview в ключ колонки ('photo')."""
+        """Превращает '#9' из Treeview в ключ колонки ('created_at')."""
+        if column == "#0":
+            return "photo"
         try:
             index = int(column.lstrip("#")) - 1
         except (TypeError, ValueError):
             return None
-        if 0 <= index < len(COLUMNS):
-            return COLUMNS[index][0]
+        if 0 <= index < len(VISIBLE_COLUMNS):
+            return VISIBLE_COLUMNS[index][0]
         return None
 
     def selected_count(self) -> int:
@@ -2807,6 +3009,8 @@ class TeaTableApp(ctk.CTk):
                     self.after_cancel(job)
                 except tk.TclError:
                     pass
+        for _ in range(2):
+            self._thumb_queue.put(None)
         try:
             self.destroy()
         except tk.TclError:
@@ -3932,7 +4136,7 @@ class TeaFormDialog(ctk.CTkToplevel):
 
     def _photo_preview_worker(self, url: str) -> None:
         try:
-            response = requests.get(url, timeout=REQUEST_TIMEOUT)
+            response = requests.get(url, timeout=REQUEST_TIMEOUT, verify=TLS_VERIFY)
             response.raise_for_status()
         except Exception as exc:
             self.app._post(
@@ -4330,7 +4534,7 @@ class TeaFormDialog(ctk.CTkToplevel):
 
     def _thumb_worker(self, key: str, url: str) -> None:
         try:
-            response = requests.get(url, timeout=REQUEST_TIMEOUT)
+            response = requests.get(url, timeout=REQUEST_TIMEOUT, verify=TLS_VERIFY)
             response.raise_for_status()
             with Image.open(io.BytesIO(response.content)) as image:
                 image = ImageOps.exif_transpose(image)
