@@ -30,14 +30,40 @@ import requests
 from dotenv import load_dotenv
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageTk
 
+from tea_art import icon as art_icon
+from tea_art import motif_for_type, stock_photo
+
+# .env читаем до BASE_URL: адрес API и учётные данные берутся из него,
+# а не только из окружения процесса.
+ENV_PATH = Path(__file__).resolve().parent / ".env"
+load_dotenv(ENV_PATH)
+
 APP_TITLE = "Чайная Лавка"
-# Адрес API. При деплое задаётся переменной окружения TEA_BASE_URL
-# (например, TEA_BASE_URL=http://192.168.1.215) — код менять не нужно.
+# Адрес API. Задаётся TEA_BASE_URL в .env или окружении:
+# локально — http://127.0.0.1:8000, сервер — https://tea-larder.duckdns.org.
 BASE_URL = os.getenv("TEA_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 API_TEAS_URL = f"{BASE_URL}/api/teas/"
 API_IMAGES_URL = f"{BASE_URL}/api/tea-images/"
 REQUEST_TIMEOUT = 10.0
-ENV_PATH = Path(__file__).resolve().parent / ".env"
+
+
+def _resolve_tls_verify():
+    """TEA_CA_BUNDLE (путь к PEM) > TEA_VERIFY_SSL=False > системные CA."""
+    ca_bundle = os.getenv("TEA_CA_BUNDLE", "").strip()
+    if ca_bundle:
+        return ca_bundle
+    if os.getenv("TEA_VERIFY_SSL", "True").strip().lower() in (
+        "0",
+        "false",
+        "no",
+        "off",
+    ):
+        return False
+    return True
+
+
+# Один и тот же режим проверки TLS для API, фото и галереи.
+TLS_VERIFY = _resolve_tls_verify()
 
 FONT = "Segoe UI"
 COLOR_BG = "#F6F0E3"
@@ -109,6 +135,50 @@ FILTER_OPTIONS = (
     ("Новинки", "new"),
 )
 
+# Иконки быстрых фильтров — те же, что в боковой панели сортировки.
+FILTER_ICONS = {
+    "all": "grid",
+    "available": "check",
+    "unavailable": "close",
+    "new": "star",
+}
+
+# Боковая панель сортировки. Ключи совпадают с колонками desktop_table.py,
+# чтобы карточная витрина и таблица сортировали каталог одинаково.
+# (ключ, подпись, иконка, по убыванию по умолчанию)
+SORT_OPTIONS = (
+    ("created_at", "Сначала новые", "calendar", True),
+    ("name", "Название", "leaf", False),
+    ("tea_type", "Тип чая", "cup", False),
+    ("price", "Цена", "tag", False),
+    ("mark", "Оценка", "star", True),
+    ("year_of_harvest", "Год сбора", "clock", True),
+    ("place_of_harvest", "Регион", "pin", False),
+    ("availability", "Наличие", "check", True),
+)
+DEFAULT_SORT = ("created_at", True)
+SIDEBAR_WIDTH = 246
+
+_ICON_CACHE: dict[tuple[str, int, str], ctk.CTkImage] = {}
+
+
+def ctk_icon(
+    name: str,
+    size: int = 18,
+    color: str = COLOR_TEXT,
+) -> ctk.CTkImage | None:
+    """Иконка tea_art → CTkImage. Ссылки держим здесь: Tk не хранит Python-объект."""
+    key = (name, size, color)
+    cached = _ICON_CACHE.get(key)
+    if cached is not None:
+        return cached
+    picture = art_icon(name, size, color)
+    if picture is None:
+        return None
+    image = ctk.CTkImage(light_image=picture, size=(size, size))
+    _ICON_CACHE[key] = image
+    return image
+
 TEA_TYPE_LABELS = {
     "white": "Белый",
     "green": "Зеленый",
@@ -172,12 +242,13 @@ def load_credentials() -> tuple[str, str]:
 
 
 def build_session(username: str = "", password: str = "") -> requests.Session:
-    """Сессия с JSON-Accept и, если переданы, Basic-учётными данными."""
+    """Сессия с JSON-Accept, Basic-учётными данными и настройкой TLS."""
     session = requests.Session()
     session.headers.update({
         "Accept": "application/json",
         "User-Agent": "TeaAdminDesktop/0.1",
     })
+    session.verify = TLS_VERIFY
     if username and password:
         session.auth = (username, password)
     return session
@@ -607,6 +678,19 @@ def format_mark(value) -> str:
     return "★ " + f"{number:.1f}".rstrip("0").rstrip(".").replace(".", ",")
 
 
+def to_number(value) -> float | None:
+    """Число из ответа API («12.50») или None, если значения нет."""
+    if value is None:
+        return None
+    text = str(value).replace(",", ".").strip()
+    if not text:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
 def parse_datetime(value: str | None) -> datetime | None:
     if not value:
         return None
@@ -755,8 +839,8 @@ class TeaAdminApp(ctk.CTk):
         super().__init__()
         self.session = session
         self.title(APP_TITLE)
-        self.geometry("780x420")
-        self.minsize(680, 380)
+        self.geometry("1060x680")
+        self.minsize(900, 560)
         self.resizable(True, True)
         self.protocol("WM_DELETE_WINDOW", self.on_close)
 
@@ -797,7 +881,12 @@ class TeaAdminApp(ctk.CTk):
         self._footer_button: ctk.CTkButton | None = None
         self._details_window: ctk.CTkToplevel | None = None
         self._detail_widgets: dict = {}
-        self._search_var = tk.StringVar()
+
+        # Сортировка карточек: ключ поля и направление, как в desktop_table.
+        self._sort_column, self._sort_reverse = DEFAULT_SORT
+        self._sort_buttons: dict[str, tuple[ctk.CTkButton, str, str]] = {}
+        self._direction_buttons: dict[bool, ctk.CTkButton] = {}
+        self._count_label: ctk.CTkLabel | None = None
 
         self._photos: OrderedDict[str, Image.Image | None] = OrderedDict()
         self._raw_locks: dict[str, threading.Lock] = {}
@@ -831,11 +920,12 @@ class TeaAdminApp(ctk.CTk):
 
     def _build_ui(self) -> None:
         self.configure(fg_color=COLOR_BG)
-        self.grid_columnconfigure(0, weight=1)
+        self.grid_columnconfigure(0, weight=0)
+        self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(2, weight=1)
 
         header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, corner_radius=0, height=64)
-        header.grid(row=0, column=0, sticky="ew")
+        header.grid(row=0, column=0, columnspan=2, sticky="ew")
         header.grid_propagate(False)
         header.grid_columnconfigure(1, weight=1)
 
@@ -895,17 +985,21 @@ class TeaAdminApp(ctk.CTk):
             text_color=COLOR_TEXT,
             placeholder_text_color=COLOR_MUTED,
             font=(FONT, 12),
-            textvariable=self._search_var,
         )
         self.search_entry.grid(row=0, column=1, sticky="ew", padx=(4, 12), pady=14)
-        # trace ловит и набор, и вставку мышью — без вечного опроса поля.
-        self._search_var.trace_add("write", self._on_search_changed)
+        # Без textvariable: CTkEntry показывает placeholder только когда
+        # переменная не задана. Ловим и набор, и вставку мышью.
+        self.search_entry.bind("<KeyRelease>", self._on_search_changed)
+        self.search_entry.bind("<Return>", lambda _event: self._apply_search())
+        self.search_entry.bind("<Escape>", self._clear_search)
 
         self.check_button = ctk.CTkButton(
             header,
             text="Проверить снова",
             command=self.refresh_status,
-            width=142,
+            image=ctk_icon("refresh", 16, "#FFFFFF"),
+            compound="left",
+            width=158,
             height=36,
             corner_radius=18,
             fg_color=COLOR_ACCENT,
@@ -916,23 +1010,32 @@ class TeaAdminApp(ctk.CTk):
         self.check_button.grid(row=0, column=2, padx=(0, 20), pady=14)
 
         toolbar = ctk.CTkFrame(self, fg_color="transparent")
-        toolbar.grid(row=1, column=0, sticky="ew", padx=20, pady=(12, 8))
+        toolbar.grid(
+            row=1, column=0, columnspan=2, sticky="ew", padx=20, pady=(12, 8)
+        )
         toolbar.grid_columnconfigure(len(FILTER_OPTIONS), weight=1)
 
         self.filter_buttons: dict[str, ctk.CTkButton] = {}
         for index, (label, key) in enumerate(FILTER_OPTIONS):
+            active = key == "all"
             button = ctk.CTkButton(
                 toolbar,
                 text=label,
                 command=lambda value=key: self._set_filter(value),
-                width=max(56, int(len(label) * 7.2) + 22),
+                image=ctk_icon(
+                    FILTER_ICONS.get(key, "grid"),
+                    14,
+                    "#FFFFFF" if active else COLOR_MUTED,
+                ),
+                compound="left",
+                width=max(64, int(len(label) * 7.2) + 34),
                 height=30,
                 corner_radius=15,
                 border_width=0,
-                fg_color=COLOR_ACCENT if key == "all" else COLOR_CHIP,
-                hover_color=COLOR_ACCENT_HOVER if key == "all" else COLOR_CHIP_HOVER,
-                text_color="#FFFFFF" if key == "all" else COLOR_TEXT,
-                font=(FONT, 11, "bold" if key == "all" else "normal"),
+                fg_color=COLOR_ACCENT if active else COLOR_CHIP,
+                hover_color=COLOR_ACCENT_HOVER if active else COLOR_CHIP_HOVER,
+                text_color="#FFFFFF" if active else COLOR_TEXT,
+                font=(FONT, 11, "bold" if active else "normal"),
             )
             button.grid(row=0, column=index, padx=(0, 6), sticky="w")
             self.filter_buttons[key] = button
@@ -968,11 +1071,16 @@ class TeaAdminApp(ctk.CTk):
             scrollbar_button_color=COLOR_SCROLL,
             scrollbar_button_hover_color=COLOR_SCROLL_HOVER,
         )
-        self.scroll.grid(row=2, column=0, sticky="nsew", padx=(14, 8), pady=(0, 12))
+        self.scroll.grid(
+            row=2, column=1, sticky="nsew", padx=(12, 8), pady=(0, 12)
+        )
         self.scroll.grid_columnconfigure(0, weight=1)
         viewport = getattr(self.scroll, "_parent_canvas", None)
         if viewport is not None:
             viewport.bind("<Configure>", self._on_viewport_configure, add="+")
+
+        self._build_sort_sidebar()
+        self._update_sort_ui()
 
         self.bind("<Configure>", self._on_window_configure, add="+")
         self.bind("<ButtonRelease-1>", lambda _event: self._schedule_visible_photos(80), add="+")
@@ -983,6 +1091,145 @@ class TeaAdminApp(ctk.CTk):
             "Подключаемся к серверу…",
             "Проверяем API и загружаем коллекцию чая.",
         )
+
+    def _build_sort_sidebar(self) -> None:
+        """Боковая панель сортировки: поле, направление, счётчик и сброс."""
+        side = ctk.CTkFrame(
+            self,
+            fg_color=COLOR_SURFACE,
+            corner_radius=14,
+            border_width=1,
+            border_color=COLOR_BORDER,
+            width=SIDEBAR_WIDTH,
+        )
+        side.grid(row=2, column=0, sticky="nsew", padx=(16, 0), pady=(0, 12))
+        side.grid_propagate(False)
+        side.grid_columnconfigure(0, weight=1)
+        # Свободное место отдано распорке: при низком окне подсказка
+        # поджимается, а список полей и направление остаются видны.
+        side.grid_rowconfigure(7, weight=1)
+        self.sort_sidebar = side
+
+        head = ctk.CTkFrame(side, fg_color="transparent")
+        head.grid(row=0, column=0, sticky="ew", padx=14, pady=(12, 0))
+        head.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(
+            head,
+            text="",
+            image=ctk_icon("sort", 18, COLOR_ACCENT),
+        ).grid(row=0, column=0, padx=(0, 8))
+        ctk.CTkLabel(
+            head,
+            text="Сортировка",
+            font=(FONT, 13, "bold"),
+            text_color=COLOR_TEXT,
+            anchor="w",
+        ).grid(row=0, column=1, sticky="w")
+        ctk.CTkButton(
+            head,
+            text="сброс",
+            command=self._reset_sort,
+            width=56,
+            height=22,
+            corner_radius=11,
+            fg_color="transparent",
+            hover_color=COLOR_CHIP,
+            text_color=COLOR_MUTED,
+            font=(FONT, 10),
+        ).grid(row=0, column=2, sticky="e")
+
+        self._count_label = ctk.CTkLabel(
+            side,
+            text="Показано 0 из 0",
+            font=(FONT, 10),
+            text_color=COLOR_MUTED,
+            anchor="w",
+        )
+        self._count_label.grid(
+            row=1, column=0, sticky="ew", padx=16, pady=(0, 6)
+        )
+
+        options = ctk.CTkFrame(side, fg_color="transparent")
+        options.grid(row=2, column=0, sticky="ew", padx=8)
+        options.grid_columnconfigure(0, weight=1)
+        for index, (key, label, icon_name, _reverse) in enumerate(SORT_OPTIONS):
+            button = ctk.CTkButton(
+                options,
+                text=label,
+                image=ctk_icon(icon_name, 16, COLOR_MUTED),
+                compound="left",
+                anchor="w",
+                height=29,
+                corner_radius=8,
+                fg_color="transparent",
+                hover_color=COLOR_CHIP,
+                text_color=COLOR_MUTED,
+                font=(FONT, 11),
+                command=lambda value=key: self._on_sort_option(value),
+            )
+            button.grid(row=index, column=0, sticky="ew")
+            self._sort_buttons[key] = (button, label, icon_name)
+
+        ctk.CTkFrame(side, height=1, fg_color=COLOR_BORDER).grid(
+            row=3, column=0, sticky="ew", padx=14, pady=(8, 6)
+        )
+
+        ctk.CTkLabel(
+            side,
+            text="НАПРАВЛЕНИЕ",
+            font=(FONT, 9, "bold"),
+            text_color=COLOR_MUTED,
+            anchor="w",
+        ).grid(row=4, column=0, sticky="w", padx=16, pady=(0, 3))
+
+        for row_index, reverse, label, icon_name in (
+            (5, False, "По возрастанию", "up"),
+            (6, True, "По убыванию", "down"),
+        ):
+            button = ctk.CTkButton(
+                side,
+                text=label,
+                image=ctk_icon(icon_name, 15, COLOR_MUTED),
+                compound="left",
+                anchor="w",
+                height=28,
+                corner_radius=8,
+                fg_color="transparent",
+                hover_color=COLOR_CHIP,
+                text_color=COLOR_MUTED,
+                font=(FONT, 11),
+                command=lambda value=reverse: self._set_sort_reverse(value),
+            )
+            button.grid(row=row_index, column=0, sticky="ew", padx=12, pady=1)
+            self._direction_buttons[reverse] = button
+
+        self._sort_hint = ctk.CTkLabel(
+            side,
+            text="Пустые значения — внизу.",
+            font=(FONT, 9),
+            text_color=COLOR_MUTED,
+            anchor="w",
+            justify="left",
+            wraplength=SIDEBAR_WIDTH - 36,
+        )
+        self._sort_hint.grid(row=8, column=0, sticky="ew", padx=16, pady=(6, 10))
+        self._sort_hint_visible = True
+        side.bind("<Configure>", self._on_sidebar_configure, add="+")
+
+    def _on_sidebar_configure(self, _event=None) -> None:
+        """В низком окне подсказка убирается: важнее поля и направление."""
+        try:
+            height = self.sort_sidebar.winfo_height()
+        except (AttributeError, tk.TclError):
+            return
+        visible = height >= 470
+        if visible == self._sort_hint_visible:
+            return
+        self._sort_hint_visible = visible
+        if visible:
+            self._sort_hint.grid()
+        else:
+            self._sort_hint.grid_remove()
 
     def refresh_status(self) -> None:
         if self._busy:
@@ -1132,13 +1379,12 @@ class TeaAdminApp(ctk.CTk):
         soft = COLOR_ERROR_SOFT if error else COLOR_SOFT
         icon = ctk.CTkLabel(
             frame,
-            text="!" if error else "Ч",
-            width=44,
-            height=44,
-            corner_radius=14,
+            text="",
+            width=52,
+            height=52,
+            corner_radius=16,
             fg_color=soft,
-            text_color=accent,
-            font=(FONT, 20, "bold"),
+            image=ctk_icon("close" if error else "leaf", 26, accent),
         )
         icon.grid(row=0, column=0, pady=(0, 12))
 
@@ -1251,13 +1497,13 @@ class TeaAdminApp(ctk.CTk):
         except tk.TclError:
             width = 0
         if width <= 1:
-            width = max(600, self.winfo_width() - 60)
+            width = max(600, self.winfo_width() - 60 - SIDEBAR_WIDTH)
         return width
 
     def _grid_metrics(self) -> tuple[int, int]:
         width = self._viewport_width()
         if width < 200:
-            width = max(600, self.winfo_width() - 60)
+            width = max(600, self.winfo_width() - 60 - SIDEBAR_WIDTH)
         width = max(300, width - 20)
         columns = max(1, min(6, (width + CARD_GAP) // (CARD_MIN_WIDTH + CARD_GAP)))
         raw_width = max(CARD_MIN_WIDTH, (width - CARD_GAP * (columns - 1)) // columns)
@@ -1289,7 +1535,12 @@ class TeaAdminApp(ctk.CTk):
                 if not parts.get("photo_shown"):
                     canvas.itemconfigure(
                         parts["photo_item"],
-                        image=self._photo_placeholder(image_width, image_height, CARD_PHOTO_RADIUS),
+                        image=self._photo_placeholder(
+                            image_width,
+                            image_height,
+                            CARD_PHOTO_RADIUS,
+                            motif_for_type(tea.get("tea_type")),
+                        ),
                     )
                 parts["name_label"].configure(
                     text=shorten(tea.get("name"), name_limit),
@@ -1356,6 +1607,13 @@ class TeaAdminApp(ctk.CTk):
         self._active_query = query
         self._render_cards(reset=True)
 
+    def _clear_search(self, _event=None) -> None:
+        try:
+            self.search_entry.delete(0, "end")
+        except tk.TclError:
+            return
+        self._apply_search()
+
     def _set_filter(self, key: str) -> None:
         if key == self._filter_key:
             return
@@ -1363,6 +1621,11 @@ class TeaAdminApp(ctk.CTk):
         for value, button in self.filter_buttons.items():
             selected = value == key
             button.configure(
+                image=ctk_icon(
+                    FILTER_ICONS.get(value, "grid"),
+                    14,
+                    "#FFFFFF" if selected else COLOR_MUTED,
+                ),
                 fg_color=COLOR_ACCENT if selected else COLOR_CHIP,
                 hover_color=COLOR_ACCENT_HOVER if selected else COLOR_CHIP_HOVER,
                 text_color="#FFFFFF" if selected else COLOR_TEXT,
@@ -1370,15 +1633,118 @@ class TeaAdminApp(ctk.CTk):
             )
         self._render_cards(reset=True)
 
+    # ------------------------------------------------------------- сортировка
+
+    def _on_sort_option(self, column: str) -> None:
+        """Повторный клик по активному полю переворачивает направление."""
+        if column == self._sort_column:
+            self._set_sort_reverse(not self._sort_reverse)
+            return
+        default_reverse = next(
+            (spec[3] for spec in SORT_OPTIONS if spec[0] == column),
+            False,
+        )
+        self._sort_column = column
+        self._sort_reverse = default_reverse
+        self._apply_sort()
+
+    def _set_sort_reverse(self, reverse: bool) -> None:
+        if bool(reverse) == self._sort_reverse:
+            return
+        self._sort_reverse = bool(reverse)
+        self._apply_sort()
+
+    def _reset_sort(self) -> None:
+        if (self._sort_column, self._sort_reverse) == DEFAULT_SORT:
+            return
+        self._sort_column, self._sort_reverse = DEFAULT_SORT
+        self._apply_sort()
+
+    def _apply_sort(self) -> None:
+        self._refresh_sort_keys()
+        self._update_sort_ui()
+        self._render_cards(reset=True)
+
+    def _refresh_sort_keys(self) -> None:
+        for key, tea in self._by_id.items():
+            self._sort_key[key] = self._sort_value(tea)
+        self._order_dirty = True
+
+    def _sort_value(self, tea: dict):
+        """Значение поля для сортировки; None — «пусто», такие записи внизу."""
+        column = self._sort_column
+        if column == "created_at":
+            return parse_datetime(tea.get("created_at"))
+        if column == "name":
+            return (tea.get("name") or "").strip().casefold() or None
+        if column == "tea_type":
+            label = TEA_TYPE_LABELS.get(
+                tea.get("tea_type"), tea.get("tea_type") or ""
+            )
+            return label.casefold() or None
+        if column == "place_of_harvest":
+            label = REGION_LABELS.get(
+                tea.get("place_of_harvest"), tea.get("place_of_harvest") or ""
+            )
+            return label.casefold() or None
+        if column == "price":
+            return to_number(tea.get("price"))
+        if column == "mark":
+            return to_number(tea.get("mark"))
+        if column == "year_of_harvest":
+            value = tea.get("year_of_harvest")
+            return value if isinstance(value, int) else None
+        if column == "availability":
+            return 1 if tea.get("availability") else 0
+        return None
+
+    def _update_sort_ui(self) -> None:
+        for key, (button, label, icon_name) in self._sort_buttons.items():
+            active = key == self._sort_column
+            arrow = ""
+            if active:
+                arrow = "  ▼" if self._sort_reverse else "  ▲"
+            button.configure(
+                text=label + arrow,
+                image=ctk_icon(
+                    icon_name,
+                    16,
+                    COLOR_ACCENT if active else COLOR_MUTED,
+                ),
+                fg_color=COLOR_SOFT if active else "transparent",
+                hover_color=COLOR_CHIP,
+                text_color=COLOR_ACCENT if active else COLOR_MUTED,
+                font=(FONT, 11, "bold" if active else "normal"),
+            )
+        for reverse, button in self._direction_buttons.items():
+            active = reverse == self._sort_reverse
+            button.configure(
+                image=ctk_icon(
+                    "down" if reverse else "up",
+                    15,
+                    "#FFFFFF" if active else COLOR_MUTED,
+                ),
+                fg_color=COLOR_ACCENT if active else "transparent",
+                hover_color=COLOR_ACCENT_HOVER if active else COLOR_CHIP,
+                text_color="#FFFFFF" if active else COLOR_MUTED,
+                font=(FONT, 11, "bold" if active else "normal"),
+            )
+        self._update_count()
+
+    def _update_count(self) -> None:
+        if self._count_label is None:
+            return
+        shown = min(self._shown, self._total_filtered)
+        self._count_label.configure(
+            text=f"Показано {shown} из {self._total_filtered}"
+        )
+
     def _index_tea(self, tea: dict) -> None:
         """Индексирует чай один раз: поиск и порядок перестают быть работой на клик."""
         key = self._tea_key(tea)
         self._by_id[key] = tea
         self._haystack[key] = self._make_haystack(tea)
-        self._sort_key[key] = (
-            not bool(tea.get("availability")),
-            (tea.get("name") or "").casefold(),
-        )
+        self._sort_key[key] = self._sort_value(tea)
         created = parse_datetime(tea.get("created_at"))
         self._is_new[key] = created is not None and created >= self._fresh_after
         self._teas.append(tea)
@@ -1397,8 +1763,36 @@ class TeaAdminApp(ctk.CTk):
         return " ".join(str(part) for part in parts if part).casefold()
 
     def _rebuild_order(self) -> None:
-        self._order = sorted(self._by_id, key=self._sort_key.__getitem__)
+        """Порядок как в desktop_table: пустые значения внизу при любом направлении."""
+        present: list[tuple] = []
+        missing: list[str] = []
+        for key, tea in self._by_id.items():
+            value = self._sort_key.get(key, _MISSING)
+            if value is _MISSING:
+                value = self._sort_value(tea)
+                self._sort_key[key] = value
+            if value is None:
+                missing.append(key)
+            else:
+                present.append((value, key))
+
+        # Стабильный tie-breaker: свежие даты выше при равной дате,
+        # остальные поля — по возрастанию id.
+        newest_first = self._sort_column in ("created_at", "year_of_harvest")
+        present.sort(
+            key=lambda pair: self._id_order(pair[1]),
+            reverse=newest_first,
+        )
+        present.sort(key=lambda pair: pair[0], reverse=self._sort_reverse)
+        self._order = [key for _value, key in present] + missing
         self._order_dirty = False
+
+    @staticmethod
+    def _id_order(key: str) -> int:
+        try:
+            return int(key)
+        except (TypeError, ValueError):
+            return 0
 
     def _ensure_order(self) -> None:
         if self._order_dirty:
@@ -1468,6 +1862,7 @@ class TeaAdminApp(ctk.CTk):
         if reset:
             self._shown = PAGE_SIZE
         self._shown = min(len(keys), max(PAGE_SIZE, self._shown))
+        self._update_count()
 
         if not keys:
             self._render_empty(reset)
@@ -1770,6 +2165,7 @@ class TeaAdminApp(ctk.CTk):
             image_width,
             image_height,
             availability,
+            motif_for_type(tea.get("tea_type")),
         )
         photo_canvas.grid(
             row=0,
@@ -1886,13 +2282,14 @@ class TeaAdminApp(ctk.CTk):
         width: int,
         height: int,
         radius: int,
+        motif: str = "other",
     ) -> ctk.CTkImage:
-        key = ("__placeholder__", width, height, radius)
+        key = ("__placeholder__", motif, width, height, radius)
         cached = self._image_cache.get(key)
         if cached is not None:
             self._image_cache.move_to_end(key)
             return cached
-        base = placeholder_photo(width, height).convert("RGBA")
+        base = stock_photo(motif, width, height).convert("RGBA")
         if radius > 0:
             base.putalpha(rounded_mask(width, height, radius))
         return self._image_cache_put(key, base, width, height)
@@ -1929,12 +2326,18 @@ class TeaAdminApp(ctk.CTk):
             image.putalpha(rounded_mask(width, height, radius))
         return self._static_image(key, image)
 
-    def _photo_placeholder(self, width: int, height: int, radius: int) -> ImageTk.PhotoImage:
-        key = ("__placeholder__", width, height, radius)
+    def _photo_placeholder(
+        self,
+        width: int,
+        height: int,
+        radius: int,
+        motif: str = "other",
+    ) -> ImageTk.PhotoImage:
+        key = ("__placeholder__", motif, width, height, radius)
         cached = self._static_images.get(key)
         if cached is not None:
             return cached
-        image = placeholder_photo(width, height).convert("RGBA")
+        image = stock_photo(motif, width, height).convert("RGBA")
         if radius > 0:
             image.putalpha(rounded_mask(width, height, radius))
         return self._static_image(key, image)
@@ -1990,6 +2393,7 @@ class TeaAdminApp(ctk.CTk):
         width: int,
         height: int,
         availability: bool,
+        motif: str = "other",
     ) -> tuple[tk.Canvas, int, int]:
         """Фото-область карточки: один нативный canvas вместо трёх CTk-виджетов.
 
@@ -2016,7 +2420,9 @@ class TeaAdminApp(ctk.CTk):
             0,
             0,
             anchor="nw",
-            image=self._photo_placeholder(width, height, CARD_PHOTO_RADIUS),
+            image=self._photo_placeholder(
+                width, height, CARD_PHOTO_RADIUS, motif
+            ),
         )
         badge_text = "В наличии" if availability else "Нет в наличии"
         badge_color = COLOR_ACCENT if availability else COLOR_UNAVAILABLE
@@ -2437,7 +2843,6 @@ class TeaAdminApp(ctk.CTk):
             ),
         )
         photo_label.place(relx=0.5, rely=0.5, anchor="center")
-
         badge = ctk.CTkLabel(
             photo_frame,
             text="",
@@ -2517,19 +2922,36 @@ class TeaAdminApp(ctk.CTk):
 
         info = ctk.CTkFrame(panel, fg_color="transparent")
         info.grid(row=4, column=0, sticky="ew", padx=20)
-        info.grid_columnconfigure(1, weight=1)
+        info.grid_columnconfigure(2, weight=1)
 
         value_labels = []
-        for row_index, label in enumerate(
-            ("Тип", "Регион", "Год урожая", "Место покупки", "Добавлен", "Обновлён")
-        ):
+        info_rows = (
+            ("Тип", "cup"),
+            ("Регион", "pin"),
+            ("Год урожая", "calendar"),
+            ("Место покупки", "tag"),
+            ("Добавлен", "clock"),
+            ("Обновлён", "refresh"),
+        )
+        for row_index, (label, icon_name) in enumerate(info_rows):
+            ctk.CTkLabel(
+                info,
+                text="",
+                image=ctk_icon(icon_name, 15, COLOR_MUTED),
+            ).grid(
+                row=row_index,
+                column=0,
+                sticky="nw",
+                pady=5,
+                padx=(0, 8),
+            )
             ctk.CTkLabel(
                 info,
                 text=label,
                 font=(FONT, 11),
                 text_color=COLOR_MUTED,
                 anchor="w",
-            ).grid(row=row_index, column=0, sticky="nw", pady=4, padx=(0, 18))
+            ).grid(row=row_index, column=1, sticky="nw", pady=5, padx=(0, 14))
             value_label = ctk.CTkLabel(
                 info,
                 text="",
@@ -2537,9 +2959,9 @@ class TeaAdminApp(ctk.CTk):
                 text_color=COLOR_TEXT,
                 anchor="w",
                 justify="left",
-                wraplength=340,
+                wraplength=320,
             )
-            value_label.grid(row=row_index, column=1, sticky="ew", pady=4)
+            value_label.grid(row=row_index, column=2, sticky="ew", pady=5)
             value_labels.append(value_label)
 
         ctk.CTkLabel(
@@ -2633,7 +3055,10 @@ class TeaAdminApp(ctk.CTk):
         photo_label = widgets["photo"]
         url = media_url(tea.get("photo"))
         if not url:
-            self._apply_detail_placeholder(photo_label)
+            self._apply_detail_placeholder(
+                photo_label,
+                motif_for_type(tea.get("tea_type")),
+            )
             return
         size_key = (url, DETAIL_IMAGE_WIDTH, DETAIL_IMAGE_HEIGHT)
         self._request_photo(
@@ -2646,13 +3071,18 @@ class TeaAdminApp(ctk.CTk):
             ),
         )
 
-    def _apply_detail_placeholder(self, label: ctk.CTkLabel) -> None:
+    def _apply_detail_placeholder(
+        self,
+        label: ctk.CTkLabel,
+        motif: str = "other",
+    ) -> None:
         try:
             label.configure(
                 image=self._placeholder_image(
                     DETAIL_IMAGE_WIDTH,
                     DETAIL_IMAGE_HEIGHT,
                     DETAIL_PHOTO_RADIUS,
+                    motif,
                 ),
                 text="",
             )
