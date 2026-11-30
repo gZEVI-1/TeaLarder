@@ -1,12 +1,16 @@
 {% extends "catalog/base.html" %}
-{% load static %}
+{% load tea_tags %}
 
 {% block title %}{{ tea.name }} · Tea Larder{% endblock %}
 
 {% block content %}
 <nav aria-label="breadcrumb" class="mb-3">
   <ol class="breadcrumb">
-    <li class="breadcrumb-item"><a href="{% url 'index' %}">Каталог</a></li>
+    <li class="breadcrumb-item">
+      <a href="{% url 'index' %}">
+        <svg class="icon icon-sm"><use href="#i-grid"/></svg>Каталог
+      </a>
+    </li>
     <li class="breadcrumb-item active" aria-current="page">{{ tea.name }}</li>
   </ol>
 </nav>
@@ -17,16 +21,22 @@
       {% if tea.photo %}
         <img src="{{ tea.photo.url }}" alt="{{ tea.name }}">
       {% else %}
-        <img src="{% static 'catalog/placeholder.png' %}" alt="Нет фото">
+        {% stock_photo tea.tea_type as stock_src %}
+        {% stock_alt tea.tea_type as stock_alt %}
+        <img src="{{ stock_src }}" alt="{{ tea.name }} — {{ stock_alt|lower }}">
       {% endif %}
     </div>
 
     {% if tea.images.all %}
-      <h2 class="h6 text-muted-tea">Галерея</h2>
+      <h2 class="section-title">
+        <svg class="icon icon-sm"><use href="#i-grid"/></svg>Галерея
+      </h2>
       <div class="d-flex flex-wrap gap-2">
         {% for image in tea.images.all %}
           <a href="{{ image.image.url }}" target="_blank" rel="noopener">
-            <img class="gallery-thumb" src="{{ image.image.url }}" alt="{{ tea.name }} — фото {{ forloop.counter }}">
+            <img class="gallery-thumb" src="{{ image.image.url }}"
+                 alt="{{ tea.name }} — фото {{ forloop.counter }}"
+                 loading="lazy" width="96" height="96">
           </a>
         {% endfor %}
       </div>
@@ -34,49 +44,79 @@
   </div>
 
   <div class="col-md-7 col-lg-8">
-    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
-      <h1 class="h2 mb-0">{{ tea.name }}</h1>
-      {% if tea.availability %}
-        <span class="badge badge-available">В наличии</span>
-      {% else %}
-        <span class="badge badge-unavailable">Нет в наличии</span>
+    <div class="panel-tea h-100">
+      <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+        <h1 class="h2 mb-0">{{ tea.name }}</h1>
+        {% if tea.availability %}
+          <span class="badge-tea">
+            <svg class="icon icon-sm"><use href="#i-check"/></svg>В наличии
+          </span>
+        {% else %}
+          <span class="badge-tea is-off">Нет в наличии</span>
+        {% endif %}
+      </div>
+
+      <p class="catalog-sub mb-4">
+        <svg class="icon icon-sm"><use href="#i-cup"/></svg>
+        <span>{{ tea.get_tea_type_display }}</span>
+        {% if tea.get_place_of_harvest_display %}
+          <span class="dot"></span>
+          <span>{{ tea.get_place_of_harvest_display }}</span>
+        {% endif %}
+        {% if tea.year_of_harvest %}
+          <span class="dot"></span>
+          <span>{{ tea.year_of_harvest }} г.</span>
+        {% endif %}
+      </p>
+
+      <dl class="facts mb-0">
+        <div class="fact">
+          <span class="fact-icon"><svg class="icon"><use href="#i-tag"/></svg></span>
+          <dt>Место покупки</dt>
+          <dd>{{ tea.place_of_purchase|default:"—" }}</dd>
+        </div>
+        <div class="fact">
+          <span class="fact-icon"><svg class="icon"><use href="#i-tag"/></svg></span>
+          <dt>Цена</dt>
+          <dd>
+            {% if tea.price is not None %}
+              <span class="price-value">{{ tea.price|floatformat:"-2" }} ₽</span>
+            {% else %}—{% endif %}
+          </dd>
+        </div>
+        <div class="fact">
+          <span class="fact-icon"><svg class="icon"><use href="#i-star"/></svg></span>
+          <dt>Оценка</dt>
+          <dd>
+            {% if tea.mark is not None %}
+              <span class="mark-value">{{ tea.mark|floatformat:"-1" }} из 10</span>
+            {% else %}—{% endif %}
+          </dd>
+        </div>
+        <div class="fact">
+          <span class="fact-icon"><svg class="icon"><use href="#i-calendar"/></svg></span>
+          <dt>Год сбора</dt>
+          <dd>{{ tea.year_of_harvest|default:"—" }}</dd>
+        </div>
+        <div class="fact">
+          <span class="fact-icon"><svg class="icon"><use href="#i-pin"/></svg></span>
+          <dt>Регион</dt>
+          <dd>{{ tea.get_place_of_harvest_display|default:"—" }}</dd>
+        </div>
+        <div class="fact">
+          <span class="fact-icon"><svg class="icon"><use href="#i-clock"/></svg></span>
+          <dt>Добавлено</dt>
+          <dd>{{ tea.created_at|date:"d.m.Y H:i" }}</dd>
+        </div>
+      </dl>
+
+      {% if tea.description %}
+        <h2 class="section-title">
+          <svg class="icon icon-sm"><use href="#i-leaf"/></svg>Описание
+        </h2>
+        <div class="tea-description">{{ tea.description|linebreaks }}</div>
       {% endif %}
     </div>
-
-    <p class="text-muted-tea mb-4">
-      {{ tea.get_tea_type_display }}
-      {% if tea.get_place_of_harvest_display %}· {{ tea.get_place_of_harvest_display }}{% endif %}
-      {% if tea.year_of_harvest %}· {{ tea.year_of_harvest }} г.{% endif %}
-    </p>
-
-    <dl class="row mb-4">
-      <dt class="col-sm-4">Место покупки</dt>
-      <dd class="col-sm-8">{{ tea.place_of_purchase|default:"—" }}</dd>
-
-      <dt class="col-sm-4">Цена</dt>
-      <dd class="col-sm-8">
-        {% if tea.price is not None %}<span class="price-value">{{ tea.price }} ₽</span>{% else %}—{% endif %}
-      </dd>
-
-      <dt class="col-sm-4">Оценка</dt>
-      <dd class="col-sm-8">
-        {% if tea.mark is not None %}<span class="mark-value">★ {{ tea.mark }}</span>{% else %}—{% endif %}
-      </dd>
-
-      <dt class="col-sm-4">Год сбора</dt>
-      <dd class="col-sm-8">{{ tea.year_of_harvest|default:"—" }}</dd>
-
-      <dt class="col-sm-4">Регион</dt>
-      <dd class="col-sm-8">{{ tea.get_place_of_harvest_display|default:"—" }}</dd>
-
-      <dt class="col-sm-4">Добавлено</dt>
-      <dd class="col-sm-8">{{ tea.created_at|date:"d.m.Y H:i" }}</dd>
-    </dl>
-
-    {% if tea.description %}
-      <h2 class="h6 text-muted-tea">Описание</h2>
-      <div>{{ tea.description|linebreaks }}</div>
-    {% endif %}
   </div>
 </div>
 {% endblock %}

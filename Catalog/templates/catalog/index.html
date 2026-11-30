@@ -1,59 +1,146 @@
 {% extends "catalog/base.html" %}
-{% load static %}
+{% load tea_tags %}
 
 {% block title %}Каталог чая · Tea Larder{% endblock %}
 
 {% block content %}
-<div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+<header class="catalog-head d-flex flex-wrap justify-content-between align-items-end gap-3">
   <div>
-    <h1 class="h3 mb-1">Каталог чая</h1>
-    <p class="text-muted-tea mb-0">Всего в каталоге: {{ teas|length }}</p>
+    <h1 class="catalog-title">
+      <svg class="icon"><use href="#i-cup"/></svg>Каталог чая
+    </h1>
+    <p class="catalog-sub">
+      <svg class="icon icon-sm"><use href="#i-leaf"/></svg>
+      <span>{{ total }} {{ total|plural:"сорт,сорта,сортов" }}</span>
+      <span class="dot"></span>
+      <svg class="icon icon-sm"><use href="#i-sort"/></svg>
+      <span>{{ sort_label }}{% if sort_reverse %} ↓{% else %} ↑{% endif %}</span>
+    </p>
   </div>
-</div>
+</header>
 
-{% if teas %}
-  <div class="row row-cols-2 row-cols-md-3 row-cols-lg-4 row-cols-xl-5 g-3">
-    {% for tea in teas %}
-      <div class="col">
-        <article class="tea-card">
-          <a class="card-link" href="{% url 'detail' tea.pk %}">
-            <div class="tea-card-photo">
-              {% if tea.photo %}
-                <img src="{{ tea.photo.url }}" alt="{{ tea.name }}">
-              {% else %}
-                <img src="{% static 'catalog/placeholder.png' %}" alt="Нет фото">
-              {% endif %}
-            </div>
-            <div class="tea-card-body">
-              <div class="tea-card-title">{{ tea.name }}</div>
-              <div class="tea-card-sub">
-                {{ tea.get_tea_type_display }}
-                {% if tea.get_place_of_harvest_display %}· {{ tea.get_place_of_harvest_display }}{% endif %}
-              </div>
-              <div class="tea-card-meta d-flex justify-content-between align-items-center">
-                <span>
-                  {% if tea.price is not None %}
-                    <span class="price-value">{{ tea.price }} ₽</span>
+<div class="catalog-layout">
+  <aside class="sort-panel" aria-label="Сортировка каталога">
+    <div class="sort-panel-head">
+      <svg class="icon"><use href="#i-sort"/></svg>
+      <span>Сортировка</span>
+      {% if sort_key != "created_at" or not sort_reverse %}
+        <a class="sort-reset" href="{% url 'index' %}">сбросить</a>
+      {% endif %}
+    </div>
+
+    <div class="sort-list">
+      {% for option in sort_options %}
+        <a class="sort-item{% if option.active %} is-active{% endif %}"
+           href="{{ option.url }}"
+           {% if option.active %}aria-current="true"{% endif %}>
+          <svg class="icon"><use href="#i-{{ option.icon }}"/></svg>
+          <span>{{ option.label }}</span>
+          {% if option.active %}
+            <span class="sort-arrow">{% if sort_reverse %}↓{% else %}↑{% endif %}</span>
+          {% endif %}
+        </a>
+      {% endfor %}
+    </div>
+
+    <div class="sort-divider"></div>
+    <p class="sort-label">Направление</p>
+
+    <a class="dir-item{% if not sort_reverse %} is-active{% endif %}"
+       href="{{ direction_links.asc }}"
+       {% if not sort_reverse %}aria-current="true"{% endif %}>
+      <svg class="icon"><use href="#i-up"/></svg>
+      <span>По возрастанию</span>
+    </a>
+    <a class="dir-item{% if sort_reverse %} is-active{% endif %}"
+       href="{{ direction_links.desc }}"
+       {% if sort_reverse %}aria-current="true"{% endif %}>
+      <svg class="icon"><use href="#i-down"/></svg>
+      <span>По убыванию</span>
+    </a>
+
+    <p class="sort-hint">
+      Пустые значения всегда внизу. Выбранный порядок сохраняется в адресе
+      страницы — ссылкой можно поделиться.
+    </p>
+
+    <div class="sort-count">
+      <span>Всего в каталоге</span>
+      <strong>{{ total }}</strong>
+    </div>
+  </aside>
+
+  <section class="catalog-results">
+    {% if teas %}
+      <div class="row row-cols-1 row-cols-sm-2 row-cols-lg-3 row-cols-xxl-4 g-3">
+        {% for tea in teas %}
+          <div class="col">
+            <article class="tea-card">
+              <a class="card-link" href="{% url 'detail' tea.pk %}">
+                <div class="tea-card-media">
+                  {% if tea.photo %}
+                    <img src="{{ tea.photo.url }}" alt="{{ tea.name }}"
+                         loading="lazy" width="400" height="300">
+                  {% else %}
+                    {% stock_photo tea.tea_type as stock_src %}
+                    {% stock_alt tea.tea_type as stock_alt %}
+                    <img src="{{ stock_src }}"
+                         alt="{{ tea.name }} — {{ stock_alt|lower }}"
+                         loading="lazy" width="400" height="300">
                   {% endif %}
-                  {% if tea.mark is not None %}
-                    <span class="mark-value ms-2">★ {{ tea.mark }}</span>
+                  <div class="tea-card-badges">
+                    <span class="chip chip-type" title="{{ tea.get_tea_type_display }}">
+                      <svg class="icon icon-sm"><use href="#i-cup"/></svg>{{ tea.get_tea_type_display }}
+                    </span>
+                  </div>
+                  {% if tea.availability %}
+                    <span class="chip chip-available tea-card-status">
+                      <svg class="icon icon-sm"><use href="#i-check"/></svg>В наличии
+                    </span>
+                  {% else %}
+                    <span class="chip chip-unavailable tea-card-status">Нет в наличии</span>
                   {% endif %}
-                </span>
-                {% if tea.availability %}
-                  <span class="badge badge-available">В наличии</span>
-                {% else %}
-                  <span class="badge badge-unavailable">Нет</span>
-                {% endif %}
-              </div>
-            </div>
-          </a>
-        </article>
+                </div>
+
+                <div class="tea-card-body">
+                  <div class="tea-card-title">{{ tea.name }}</div>
+                  <div class="tea-card-meta">
+                    <svg class="icon icon-sm"><use href="#i-pin"/></svg>
+                    <span>{{ tea.get_place_of_harvest_display|default:"Регион не указан" }}</span>
+                    {% if tea.year_of_harvest %}
+                      <span class="dot"></span>
+                      <span>{{ tea.year_of_harvest }}</span>
+                    {% endif %}
+                  </div>
+                  <div class="tea-card-footer">
+                    {% if tea.price is not None %}
+                      <span class="price-value">{{ tea.price|floatformat:"-2" }} ₽</span>
+                    {% else %}
+                      <span class="price-empty">Без цены</span>
+                    {% endif %}
+                    {% if tea.mark is not None %}
+                      <span class="mark-value">
+                        <svg class="icon"><use href="#i-star"/></svg>{{ tea.mark|floatformat:"-1" }}
+                      </span>
+                    {% else %}
+                      <span class="mark-value mark-empty">
+                        <svg class="icon"><use href="#i-star"/></svg>—
+                      </span>
+                    {% endif %}
+                  </div>
+                </div>
+              </a>
+            </article>
+          </div>
+        {% endfor %}
       </div>
-    {% endfor %}
-  </div>
-{% else %}
-  <div class="text-center text-muted-tea py-5">
-    <p class="h4">Каталог пуст.</p>
-  </div>
-{% endif %}
+    {% else %}
+      <div class="empty-state">
+        <svg class="icon"><use href="#i-leaf"/></svg>
+        <p class="h5 mb-1">Каталог пуст.</p>
+        <p class="mb-0">Добавьте первый сорт — он сразу появится здесь.</p>
+      </div>
+    {% endif %}
+  </section>
+</div>
 {% endblock %}

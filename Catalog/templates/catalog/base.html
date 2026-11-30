@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
   <title>{% block title %}Чайный учёт{% endblock %}</title>
   <link
     href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
@@ -19,46 +20,124 @@
       --tea-border: #e7ddc9;
       --tea-accent: #5f7534;
       --tea-accent-hover: #4c5f29;
+      --tea-soft: #eff0df;
+      --tea-chip: #ede6d6;
+      --tea-chip-hover: #e1d7c2;
+      --tea-mark: #a7771f;
       --tea-danger: #a23b2a;
+      --tea-shadow: 0 .75rem 1.6rem rgba(42, 49, 34, .10);
+      --tea-shadow-soft: 0 .35rem 1.1rem rgba(42, 49, 34, .06);
     }
+    * { -webkit-tap-highlight-color: transparent; }
     body {
-      background: var(--tea-bg);
+      background:
+        radial-gradient(1100px 520px at 12% -12%, #fffdf6 0%, rgba(255, 253, 246, 0) 62%),
+        radial-gradient(900px 480px at 98% 4%, #f1ecdd 0%, rgba(241, 236, 221, 0) 58%),
+        var(--tea-bg);
       color: var(--tea-text);
       min-height: 100vh;
       display: flex;
       flex-direction: column;
+      font-family: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+      letter-spacing: .002em;
     }
     .site-main { flex: 1 0 auto; }
+    a { color: var(--tea-accent-hover); }
+
+    /* Иконки: SVG-спрайт из tea_art, размер наследуется от шрифта. */
+    .icon {
+      width: 1.15em;
+      height: 1.15em;
+      flex: 0 0 auto;
+      vertical-align: -.18em;
+      pointer-events: none;
+    }
+    .icon-sm { width: .95em; height: .95em; }
+    .icon-lg { width: 1.6em; height: 1.6em; }
+    .icon-sprite {
+      position: absolute;
+      width: 0;
+      height: 0;
+      overflow: hidden;
+    }
+
+    /* ---------------------------------------------------------- навигация */
     .navbar-tea {
-      background: var(--tea-surface);
+      background: rgba(253, 250, 242, .92);
+      backdrop-filter: blur(10px);
       border-bottom: 1px solid var(--tea-border);
+      padding-block: .55rem;
     }
     .navbar-tea .navbar-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: .6rem;
+      color: var(--tea-text);
+      font-weight: 700;
+      letter-spacing: .01em;
+      font-size: 1.05rem;
+    }
+    .brand-mark {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(145deg, #f4f1df, #e6e6cd);
       color: var(--tea-accent);
-      font-weight: 600;
-      letter-spacing: .02em;
+      border: 1px solid #dfe0c4;
+      box-shadow: inset 0 1px 0 #fff;
     }
-    .navbar-tea .nav-link { color: var(--tea-text); }
-    .navbar-tea .nav-link:hover { color: var(--tea-accent); }
-    .footer-tea {
-      background: var(--tea-surface);
-      border-top: 1px solid var(--tea-border);
+    .brand-mark .icon { width: 1.35rem; height: 1.35rem; }
+    .brand-sub {
+      display: block;
+      font-size: .68rem;
+      font-weight: 500;
       color: var(--tea-muted);
-      font-size: .85rem;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      line-height: 1;
+      margin-top: .18rem;
     }
+    .navbar-tea .nav-link {
+      color: var(--tea-muted);
+      display: inline-flex;
+      align-items: center;
+      gap: .4rem;
+      border-radius: 999px;
+      padding: .35rem .85rem;
+      font-size: .92rem;
+    }
+    .navbar-tea .nav-link:hover,
+    .navbar-tea .nav-link.active {
+      color: var(--tea-accent-hover);
+      background: var(--tea-chip);
+    }
+
+    /* ------------------------------------------------------------ карточки */
+    .catalog-layout {
+      display: grid;
+      grid-template-columns: 254px minmax(0, 1fr);
+      gap: 1.35rem;
+      align-items: start;
+    }
+    .catalog-results { min-width: 0; }
     .tea-card {
       background: var(--tea-surface);
       border: 1px solid var(--tea-border);
       border-radius: 1rem;
       overflow: hidden;
-      transition: transform .12s ease, box-shadow .12s ease;
+      transition: transform .16s ease, box-shadow .16s ease, border-color .16s ease;
       height: 100%;
       display: flex;
       flex-direction: column;
+      box-shadow: var(--tea-shadow-soft);
     }
     .tea-card:hover {
-      transform: translateY(-3px);
-      box-shadow: 0 .75rem 1.5rem rgba(42, 49, 34, .10);
+      transform: translateY(-4px);
+      box-shadow: var(--tea-shadow);
+      border-color: #ddd2b9;
     }
     .tea-card .card-link {
       color: inherit;
@@ -67,59 +146,398 @@
       flex-direction: column;
       height: 100%;
     }
-    .tea-card-photo {
-      height: 190px;
-      background: #e9e2d1;
-      display: flex;
-      align-items: center;
-      justify-content: center;
+    .tea-card-media {
+      position: relative;
+      aspect-ratio: 4 / 3;
       overflow: hidden;
+      background: #e9e2d1;
     }
-    .tea-card-photo img {
+    .tea-card-media img {
       width: 100%;
       height: 100%;
       object-fit: cover;
       display: block;
+      transition: transform .4s ease;
     }
-    .tea-card-body { padding: .9rem 1rem; flex: 1 0 auto; }
-    .tea-card-title {
-      font-size: 1.05rem;
+    .tea-card:hover .tea-card-media img { transform: scale(1.045); }
+    .tea-card-badges {
+      position: absolute;
+      inset: .55rem .55rem auto .55rem;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: .4rem;
+    }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: .3rem;
+      padding: .2rem .55rem;
+      border-radius: 999px;
+      font-size: .7rem;
       font-weight: 600;
-      margin-bottom: .25rem;
+      line-height: 1.3;
+      white-space: nowrap;
+      background: rgba(253, 250, 242, .93);
+      color: var(--tea-accent-hover);
+      border: 1px solid rgba(231, 221, 201, .9);
+      backdrop-filter: blur(3px);
     }
-    .tea-card-sub { font-size: .85rem; color: var(--tea-muted); }
-    .tea-card-meta { margin-top: .55rem; font-size: .9rem; }
-    .badge-available { background: var(--tea-accent); }
-    .badge-unavailable { background: #948d7b; }
+    .chip-type {
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      display: inline-block;
+      line-height: 1.5;
+    }
+    .chip-type .icon { vertical-align: -.2em; margin-right: .15rem; }
+    .tea-card-status {
+      position: absolute;
+      right: .55rem;
+      bottom: .55rem;
+      box-shadow: 0 .25rem .6rem rgba(0, 0, 0, .18);
+    }
+    .chip-available { background: rgba(95, 117, 52, .93); color: #fff; border-color: transparent; }
+    .chip-unavailable { background: rgba(70, 66, 58, .78); color: #f4efe2; border-color: transparent; }
+    .tea-card-body {
+      padding: .85rem .95rem 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: .3rem;
+      flex: 1 0 auto;
+    }
+    .tea-card-title {
+      font-size: 1.02rem;
+      font-weight: 650;
+      line-height: 1.28;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      min-height: 2.5em;
+    }
+    .tea-card-meta {
+      color: var(--tea-muted);
+      font-size: .81rem;
+      display: flex;
+      align-items: center;
+      gap: .3rem;
+    }
+    .tea-card-meta .icon { color: #9a9b84; }
+    .tea-card-footer {
+      margin-top: auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: .4rem;
+      padding-top: .6rem;
+      border-top: 1px dashed var(--tea-border);
+    }
+    .price-value { color: var(--tea-accent-hover); font-weight: 700; font-size: 1rem; }
+    .price-empty { color: var(--tea-muted); font-weight: 600; font-size: .92rem; }
+    .mark-value {
+      color: var(--tea-mark);
+      font-weight: 600;
+      font-size: .86rem;
+      display: inline-flex;
+      align-items: center;
+      gap: .22rem;
+      white-space: nowrap;
+    }
+    .mark-value .icon { width: .95em; height: .95em; }
+    .mark-empty { color: #b6ab93; }
+
+    /* ------------------------------------------------- боковая сортировка */
+    .sort-panel {
+      position: sticky;
+      top: 1rem;
+      background: var(--tea-surface);
+      border: 1px solid var(--tea-border);
+      border-radius: 1rem;
+      padding: .45rem .55rem .7rem;
+      box-shadow: var(--tea-shadow-soft);
+    }
+    .sort-panel-head {
+      display: flex;
+      align-items: center;
+      gap: .5rem;
+      padding: .55rem .55rem .7rem;
+      font-weight: 650;
+      font-size: .96rem;
+      color: var(--tea-text);
+    }
+    .sort-panel-head .icon { color: var(--tea-accent); width: 1.25rem; height: 1.25rem; }
+    .sort-panel-head .sort-reset {
+      margin-left: auto;
+      font-size: .74rem;
+      color: var(--tea-muted);
+      text-decoration: none;
+      border-radius: 999px;
+      padding: .12rem .5rem;
+      border: 1px solid transparent;
+    }
+    .sort-panel-head .sort-reset:hover { color: var(--tea-accent-hover); border-color: var(--tea-border); }
+    .sort-list { display: flex; flex-direction: column; gap: .1rem; min-width: 0; }
+    .sort-item {
+      display: flex;
+      align-items: center;
+      gap: .55rem;
+      padding: .44rem .6rem;
+      border-radius: .6rem;
+      color: var(--tea-text);
+      text-decoration: none;
+      font-size: .9rem;
+      line-height: 1.2;
+      border: 1px solid transparent;
+      min-width: 0;
+    }
+    .sort-item > span:not(.sort-arrow) {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .sort-item .icon { color: #9a9b84; }
+    .sort-item:hover { background: var(--tea-chip); color: var(--tea-text); }
+    .sort-item.is-active {
+      background: var(--tea-soft);
+      border-color: #dde1c6;
+      color: var(--tea-accent-hover);
+      font-weight: 650;
+    }
+    .sort-item.is-active .icon { color: var(--tea-accent); }
+    .sort-item .sort-arrow {
+      margin-left: auto;
+      font-size: .82rem;
+      color: var(--tea-accent);
+      font-weight: 700;
+    }
+    .sort-divider { height: 1px; background: var(--tea-border); margin: .65rem .45rem; }
+    .sort-label {
+      font-size: .66rem;
+      letter-spacing: .13em;
+      text-transform: uppercase;
+      color: var(--tea-muted);
+      font-weight: 700;
+      padding: 0 .6rem .35rem;
+    }
+    .dir-item {
+      display: flex;
+      align-items: center;
+      gap: .5rem;
+      padding: .42rem .6rem;
+      border-radius: .6rem;
+      color: var(--tea-text);
+      text-decoration: none;
+      font-size: .89rem;
+      border: 1px solid transparent;
+    }
+    .dir-item .icon { color: #9a9b84; }
+    .dir-item:hover { background: var(--tea-chip); color: var(--tea-text); }
+    .dir-item.is-active {
+      background: var(--tea-accent);
+      color: #fff;
+      border-color: var(--tea-accent);
+      font-weight: 650;
+    }
+    .dir-item.is-active .icon { color: #fff; }
+    .sort-hint {
+      font-size: .75rem;
+      color: var(--tea-muted);
+      line-height: 1.38;
+      padding: .55rem .6rem 0;
+      margin: 0;
+    }
+    .sort-count {
+      margin: .6rem .35rem 0;
+      background: var(--tea-bg);
+      border-radius: .7rem;
+      padding: .5rem .7rem;
+      font-size: .79rem;
+      color: var(--tea-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: .5rem;
+    }
+    .sort-count strong { color: var(--tea-text); font-size: .86rem; }
+
+    /* --------------------------------------------------------- заголовок */
+    .catalog-head { margin-bottom: 1.35rem; }
+    .catalog-title {
+      font-size: 1.65rem;
+      font-weight: 700;
+      letter-spacing: -.01em;
+      margin: 0 0 .3rem;
+      display: flex;
+      align-items: center;
+      gap: .55rem;
+      flex-wrap: wrap;
+    }
+    .catalog-title .icon { color: var(--tea-accent); width: 1.35rem; height: 1.35rem; }
+    .catalog-sub {
+      color: var(--tea-muted);
+      font-size: .9rem;
+      margin: 0;
+      display: flex;
+      align-items: center;
+      gap: .45rem;
+      flex-wrap: wrap;
+    }
+    .catalog-sub .icon { color: #9a9b84; }
+    .catalog-sub .dot { width: 3px; height: 3px; border-radius: 50%; background: #c3b9a2; display: inline-block; }
+
+    /* ------------------------------------------------------------ деталь */
     .detail-photo {
       background: #e9e2d1;
       border-radius: 1rem;
       overflow: hidden;
+      border: 1px solid var(--tea-border);
       display: flex;
       align-items: center;
       justify-content: center;
       min-height: 260px;
+      box-shadow: var(--tea-shadow-soft);
     }
-    .detail-photo img { width: 100%; max-height: 420px; object-fit: cover; }
+    .detail-photo img { width: 100%; max-height: 430px; object-fit: cover; display: block; }
     .gallery-thumb {
       width: 96px;
       height: 96px;
       object-fit: cover;
-      border-radius: .6rem;
+      border-radius: .65rem;
       border: 1px solid var(--tea-border);
       background: #e9e2d1;
+      transition: transform .14s ease, box-shadow .14s ease;
     }
-    .price-value { color: var(--tea-accent-hover); font-weight: 600; }
-    .mark-value { color: #a7771f; }
-    .text-muted-tea { color: var(--tea-muted); }
+    .gallery-thumb:hover { transform: translateY(-2px); box-shadow: var(--tea-shadow-soft); }
+    .panel-tea {
+      background: var(--tea-surface);
+      border: 1px solid var(--tea-border);
+      border-radius: 1rem;
+      padding: 1.35rem 1.5rem;
+      box-shadow: var(--tea-shadow-soft);
+    }
+    .facts { display: flex; flex-direction: column; gap: .15rem; margin: 0; }
+    .fact {
+      display: grid;
+      grid-template-columns: 2.1rem 8.5rem minmax(0, 1fr);
+      align-items: center;
+      gap: .55rem;
+      padding: .5rem 0;
+      border-bottom: 1px dashed var(--tea-border);
+    }
+    .fact:last-child { border-bottom: 0; }
+    .fact-icon {
+      width: 2.1rem;
+      height: 2.1rem;
+      border-radius: .7rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--tea-bg);
+      color: var(--tea-accent);
+      border: 1px solid #efe9d9;
+    }
+    .fact dt { font-size: .82rem; color: var(--tea-muted); font-weight: 500; margin: 0; }
+    .fact dd { margin: 0; font-size: .95rem; }
+    .section-title {
+      font-size: .72rem;
+      letter-spacing: .13em;
+      text-transform: uppercase;
+      color: var(--tea-muted);
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: .4rem;
+      margin: 1.5rem 0 .6rem;
+    }
+    .badge-tea {
+      display: inline-flex;
+      align-items: center;
+      gap: .35rem;
+      padding: .3rem .75rem;
+      border-radius: 999px;
+      font-size: .8rem;
+      font-weight: 600;
+      background: var(--tea-accent);
+      color: #fff;
+    }
+    .badge-tea.is-off { background: #9a9382; }
+    .breadcrumb { --bs-breadcrumb-divider-color: #b8ad94; font-size: .86rem; }
+    .breadcrumb a { color: var(--tea-muted); text-decoration: none; display: inline-flex; align-items: center; gap: .35rem; }
+    .breadcrumb a:hover { color: var(--tea-accent-hover); }
+    .tea-description { font-size: .96rem; line-height: 1.62; color: #3a4230; }
+    .tea-description p:last-child { margin-bottom: 0; }
+
+    /* ------------------------------------------------------------ подвал */
+    .footer-tea {
+      background: var(--tea-surface);
+      border-top: 1px solid var(--tea-border);
+      color: var(--tea-muted);
+      font-size: .85rem;
+      margin-top: 2.5rem;
+    }
+    .footer-tea .footer-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      flex-wrap: wrap;
+      padding-block: 1.1rem;
+    }
+    .footer-tea .brand-mark { width: 30px; height: 30px; border-radius: 9px; }
+    .footer-brand { display: inline-flex; align-items: center; gap: .55rem; font-weight: 600; color: var(--tea-text); }
+
+    .empty-state {
+      text-align: center;
+      color: var(--tea-muted);
+      padding: 4rem 1rem;
+      border: 1px dashed var(--tea-border);
+      border-radius: 1rem;
+      background: var(--tea-surface);
+    }
+    .empty-state .icon { width: 2.6rem; height: 2.6rem; color: var(--tea-chip-hover); display: block; margin: 0 auto .75rem; }
+
+    @media (max-width: 991.98px) {
+      .catalog-layout { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+      .sort-panel { position: static; }
+      .sort-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); }
+      .sort-divider { margin-block: .55rem; }
+      .fact { grid-template-columns: 2.1rem minmax(0, 1fr); }
+      .fact dd { grid-column: 2; }
+      .fact dt { grid-column: 2; }
+      .fact-icon { grid-row: 1 / span 2; }
+    }
+    @media (max-width: 575.98px) {
+      .sort-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .catalog-title { font-size: 1.4rem; }
+      .panel-tea { padding: 1.1rem 1.15rem; }
+      .fact { grid-template-columns: 1.9rem minmax(0, 1fr); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .tea-card, .tea-card-media img, .gallery-thumb { transition: none; }
+    }
   </style>
 </head>
 <body>
-  <nav class="navbar navbar-expand navbar-tea shadow-sm">
+  <svg class="icon-sprite" aria-hidden="true" focusable="false">
+    {% include "catalog/_icons.html" %}
+  </svg>
+
+  <nav class="navbar navbar-expand navbar-tea sticky-top shadow-sm">
     <div class="container">
-      <a class="navbar-brand" href="{% url 'index' %}">Чайный учёт</a>
-      <ul class="navbar-nav ms-auto">
-        <li class="nav-item"><a class="nav-link" href="{% url 'index' %}">Каталог</a></li>
+      <a class="navbar-brand" href="{% url 'index' %}">
+        <span class="brand-mark"><svg class="icon"><use href="#i-leaf"/></svg></span>
+        <span>
+          Чайный учёт
+          <span class="brand-sub">каталог сортов</span>
+        </span>
+      </a>
+      <ul class="navbar-nav ms-auto align-items-center gap-1">
+        <li class="nav-item">
+          <a class="nav-link {% if request.resolver_match.url_name == 'index' %}active{% endif %}" href="{% url 'index' %}">
+            <svg class="icon icon-sm"><use href="#i-grid"/></svg>Каталог
+          </a>
+        </li>
       </ul>
     </div>
   </nav>
@@ -128,9 +546,13 @@
     {% block content %}{% endblock %}
   </main>
 
-  <footer class="footer-tea py-3 mt-auto">
-    <div class="container text-center">
-      Tea Larder · личный каталог чая
+  <footer class="footer-tea mt-auto">
+    <div class="container footer-inner">
+      <span class="footer-brand">
+        <span class="brand-mark"><svg class="icon"><use href="#i-leaf"/></svg></span>
+        Tea Larder · личный каталог чая
+      </span>
+      <span>Собираем сорта, регионы и оценки в одном месте</span>
     </div>
   </footer>
 
