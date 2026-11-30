@@ -33,8 +33,9 @@
 - Массовые действия в Django Admin и десктопной таблице.
 - Импорт каталога из Excel в JSON/fixture.
 - Десктопная таблица `desktop_table.py` повторяет админку: все колонки `list_display`, сортировка по заголовкам, фильтры `list_filter` с количеством записей, поиск по `search_fields`, 12 массовых действий, создание/редактирование/удаление, быстрое переключение наличия, замена и очистка фото, inline-галерея. Массовое удаление подтверждается контрольным словом; файлы фото и галереи удаляются вместе с записью.
-- Карточный клиент `desktop_showcase.py`: витрина для просмотра каталога.
-- Веб-витрина (Django Templates + Bootstrap): адаптивный каталог с карточками и детальная страница с фото и галереей.
+- Карточный клиент `desktop_showcase.py`: витрина каталога с боковой панелью сортировки (поле, направление, счётчик, сброс) — тот же набор ключей, что в таблице: новые, название, тип, цена, оценка, год, регион, наличие. Пустые значения всегда внизу.
+- Веб-витрина (Django Templates + Bootstrap): адаптивный каталог с карточками, боковой панелью сортировки (`?sort=…&dir=…`) и детальной страницей с фото и галереей.
+- Нарисованные иконки и «стоковые» сцены чая из `tea_art.py`: одни и те же в таблице, карточном клиенте и на сайте. Сортам без своего фото подставляется сцена по типу чая (чашка, матча, гайвань, блин пуэра, стекло с настоем и т. д.), поэтому витрина не выглядит пустой.
 
 ## Варианты поставки (этап 7, запланировано)
 
@@ -112,6 +113,10 @@ python desktop_table.py
 python desktop_showcase.py
 ```
 
+> Подробно — в [`docs/Instructions/local-and-deploy.md`](docs/Instructions/local-and-deploy.md):
+> локальный запуск всех интерфейсов (витрина, сортировки, админка, API, оба клиента)
+> и быстрое обновление развёрнутого сервера.
+
 ## API
 
 | Метод | URL | Описание |
@@ -158,10 +163,11 @@ curl -u admin:your-password \
 TeaLarder/
 ├── Catalog/              # модели, API, админка, миграции, fixture
 ├── Parser/               # импорт Excel → JSON
-├── docs/                 # команды Django и лицензия
+├── docs/                 # инструкции (docs/Instructions), команды Django, лицензия
 ├── logos-design/         # логотипы
 ├── media/                # изображения (не в Git)
 ├── tea_larder/           # настройки и маршруты Django
+├── tea_art.py            # общие иконки и «стоковые» сцены чая (Pillow)
 ├── desktop_showcase.py   # карточный клиент и общий транспорт TeaApi
 ├── desktop_table.py      # таблица каталога: паритет с Django Admin
 ├── deploy/               # gunicorn.service, nginx-конфиг, env.example, инструкция
@@ -169,6 +175,20 @@ TeaLarder/
 ├── manage.py
 └── pyproject.toml
 ```
+
+### Иконки и «стоковые» фотографии
+
+`tea_art.py` — единственный источник графики: линейные иконки в сетке 24×24 и
+девять сцен чая, нарисованных Pillow. Десктоп-клиенты берут их напрямую, а для
+сайта статика выгружается генератором:
+
+```powershell
+.venv\Scripts\python.exe Catalog\_gen_stock_photos.py
+```
+
+Скрипт обновляет `Catalog/static/catalog/stock/*.jpg` и SVG-спрайт
+`Catalog/templates/catalog/_icons.html`. Править эти файлы руками не нужно:
+после изменений в `tea_art.py` достаточно повторить команду.
 
 ## Деплой (этап 6)
 
@@ -178,11 +198,38 @@ CORS/CSRF и security-флаги читаются из `.env`. Готовые ф
 - [`deploy/gunicorn.service`](deploy/gunicorn.service) — systemd-юнит;
 - [`deploy/nginx-tea-larder.conf`](deploy/nginx-tea-larder.conf) — reverse proxy + статика/медиа;
 - [`deploy/env.example`](deploy/env.example) — production-переменные;
-- [`deploy/README.md`](deploy/README.md) — пошаговая инструкция.
+- [`deploy/README.md`](deploy/README.md) — пошаговая инструкция;
+- [`docs/Instructions/local-and-deploy.md`](docs/Instructions/local-and-deploy.md) — обновление уже развёрнутого сервера: `scp`/`rsync`, `collectstatic`, рестарт и проверка.
 
 ```bash
 .venv/bin/pip install -r requirements.txt
 .venv/bin/python manage.py collectstatic --noinput
+```
+
+### Клиенты работают с серверной БД
+
+`desktop_table.py` и `desktop_showcase.py` берут адрес API и учётные данные
+из `.env` (или окружения):
+
+```dotenv
+TEA_BASE_URL=https://tea-larder.duckdns.org
+TEA_API_USER=api
+TEA_API_PASSWORD=<пароль из .env сервера>
+# пока сертификат самоподписанный — закрепляем его:
+TEA_CA_BUNDLE=deploy/tealarder-selfsigned.crt
+```
+
+- `TEA_BASE_URL` — адрес сервера (`http://127.0.0.1:8000` для локального);
+- `TEA_CA_BUNDLE` — путь к PEM-сертификату сервера; после установки
+  Let's Encrypt строку можно удалить;
+- `TEA_VERIFY_SSL=False` — крайний случай (отключает проверку TLS), не рекомендуется.
+
+Запускать клиентов из корня проекта, чтобы относительный путь к сертификату
+разрешался корректно:
+
+```bash
+python desktop_table.py
+python desktop_showcase.py
 ```
 
 ## Лицензия
