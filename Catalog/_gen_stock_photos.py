@@ -1,0 +1,82 @@
+"""Готовит статические материалы витрины из арт-библиотеки tea_art.
+
+Что создаётся:
+  * ``Catalog/static/catalog/stock/<сцена>.jpg`` — «стоковые» фотографии
+    для сортов без своего снимка (сцена выбирается по типу чая);
+  * ``Catalog/templates/catalog/_icons.html`` — SVG-спрайт иконок, чтобы
+    значки на сайте были ровно теми же, что в десктопных клиентах.
+
+Запуск (из корня проекта):
+    .venv\\Scripts\\python.exe Catalog/_gen_stock_photos.py
+
+Скрипт идемпотентен: перезаписывает файлы только своим содержимым.
+"""
+
+import os
+import sys
+
+sys.stdout.reconfigure(encoding="utf-8")
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from tea_art import (  # noqa: E402
+    MOTIFS,
+    icon_symbols,
+    stock_master,
+)
+
+STOCK_DIR = os.path.join(
+    ROOT, "Catalog", "static", "catalog", "stock"
+)
+ICONS_PARTIAL = os.path.join(
+    ROOT, "Catalog", "templates", "catalog", "_icons.html"
+)
+STOCK_SIZE = (800, 600)
+JPEG_QUALITY = 86
+
+
+def write_stock_images() -> int:
+    os.makedirs(STOCK_DIR, exist_ok=True)
+    for motif in MOTIFS:
+        image = stock_master(motif).resize(
+            STOCK_SIZE, resample=3  # 3 = LANCZOS
+        )
+        path = os.path.join(STOCK_DIR, f"{motif}.jpg")
+        image.convert("RGB").save(
+            path,
+            format="JPEG",
+            quality=JPEG_QUALITY,
+            optimize=True,
+            progressive=True,
+        )
+        print(f"stock: {os.path.relpath(path, ROOT)} {os.path.getsize(path)} b")
+    return 0
+
+
+def write_icons_partial() -> int:
+    os.makedirs(os.path.dirname(ICONS_PARTIAL), exist_ok=True)
+    markup = icon_symbols()
+    with open(ICONS_PARTIAL, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(
+            "{% comment %}\n"
+            "  Сгенерировано: .venv\\Scripts\\python.exe "
+            "Catalog/_gen_stock_photos.py\n"
+            "  Источник: tea_art.ICONS — те же иконки, что в десктоп-клиентах.\n"
+            "  Руками не править: изменения перезапишет генератор.\n"
+            "{% endcomment %}\n"
+        )
+        handle.write(markup)
+        handle.write("\n")
+    print(f"icons: {os.path.relpath(ICONS_PARTIAL, ROOT)} ({len(markup)} b)")
+    return 0
+
+
+def main() -> int:
+    write_stock_images()
+    write_icons_partial()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
