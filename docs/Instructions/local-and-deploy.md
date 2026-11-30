@@ -159,9 +159,10 @@ $env:TEA_API_PASSWORD = "<его пароль>"    # без пары клиен�
 .\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run
 ```
 
-Генератор пишет 9 JPEG в `Catalog/static/catalog/stock/` и
-`Catalog/templates/catalog/_icons.html`. Локально при `DEBUG=True` они отдаются
-сразу, на проде — только после `collectstatic`.
+Генератор пишет 9 JPEG в `Catalog/static/catalog/stock/`,
+`Catalog/templates/catalog/_icons.html` и три PNG логотипа в
+`Catalog/static/catalog/brand/` (шапка, favicon, apple-touch-icon). Локально при
+`DEBUG=True` они отдаются сразу, на проде — только после `collectstatic`.
 
 Скриншоты интерфейсов (если нужен headless Edge):
 
@@ -219,18 +220,21 @@ $env:TEA_API_PASSWORD = "<его пароль>"    # без пары клиен�
 
 ```text
 tea_art.py                                  НОВЫЙ — импортируют оба клиента
-desktop_showcase.py                         боковая сортировка, иконки, сцены
-desktop_table.py                            иконки, миниатюры, фильтры
+tea_brand.py                                НОВЫЙ — логотип и подписи бренда
+tea_format.py                               НОВЫЙ — общий формат цены и оценки
+desktop_showcase.py                         логотип, сортировка, иконки, сцены
+desktop_table.py                            логотип, глифы ★/✓, миниатюры, фильтры
 Catalog/views.py                            сортировка витрины
-Catalog/tests.py                            тесты сортировки и графики
+Catalog/tests.py                            тесты сортировки, графики, бренда
 Catalog/templatetags/__init__.py            НОВЫЙ пакет
-Catalog/templatetags/tea_tags.py            НОВЫЙ: stock_photo, stock_alt, plural
-Catalog/_gen_stock_photos.py                НОВЫЙ генератор статики
-Catalog/templates/catalog/base.html         дизайн, SVG-спрайт, CSS
-Catalog/templates/catalog/index.html        боковая сортировка
+Catalog/templatetags/tea_tags.py            НОВЫЙ: stock_photo, stock_alt, plural, money, mark
+Catalog/_gen_stock_photos.py                НОВЫЙ генератор статики (сцены, спрайт, лого)
+Catalog/templates/catalog/base.html         дизайн, логотип, favicon, SVG-спрайт, CSS
+Catalog/templates/catalog/index.html        боковая сортировка, глиф оценки
 Catalog/templates/catalog/tea_detail.html   иконки и плитки фактов
 Catalog/templates/catalog/_icons.html       НОВЫЙ (генерируется)
 Catalog/static/catalog/stock/*.jpg          НОВЫЕ 9 файлов (генерируются)
+Catalog/static/catalog/brand/*.png          НОВЫЕ 3 файла (генерируются)
 README.md
 ```
 
@@ -245,8 +249,9 @@ cd E:\FOLDER\ChS
 .\.venv\Scripts\python.exe Catalog\_gen_stock_photos.py
 ```
 
-Ожидаемый вывод — 9 строк `stock: Catalog\static\catalog\stock\*.jpg` и строка
-`icons: Catalog\templates\catalog\_icons.html`.
+Ожидаемый вывод — 9 строк `stock: Catalog\static\catalog\stock\*.jpg`, строка
+`icons: Catalog\templates\catalog\_icons.html` и три строки
+`brand: Catalog\static\catalog\brand\*.png` (логотип, favicon, apple-touch-icon).
 
 ## 2.4 Шаг 2: скопировать файлы
 
@@ -257,10 +262,11 @@ cd E:\FOLDER\ChS
 $dst = "gzevi@debian:/home/gzevi/tealarder"
 
 # новые каталоги на сервере
-ssh debian "mkdir -p /home/gzevi/tealarder/Catalog/templatetags /home/gzevi/tealarder/Catalog/static/catalog/stock"
+ssh debian "mkdir -p /home/gzevi/tealarder/Catalog/templatetags /home/gzevi/tealarder/Catalog/static/catalog/stock /home/gzevi/tealarder/Catalog/static/catalog/brand"
 
-# корневые модули: tea_art.py обязателен, его импортируют оба клиента
-scp tea_art.py desktop_showcase.py desktop_table.py README.md $dst/
+# корневые модули: tea_art.py/tea_brand.py/tea_format.py обязательны —
+# их импортируют оба клиента и Django-шаблоны
+scp tea_art.py tea_brand.py tea_format.py desktop_showcase.py desktop_table.py README.md $dst/
 
 # приложение
 scp Catalog/views.py Catalog/tests.py Catalog/_gen_stock_photos.py $dst/Catalog/
@@ -271,8 +277,9 @@ scp Catalog/templates/catalog/base.html Catalog/templates/catalog/index.html `
     Catalog/templates/catalog/tea_detail.html Catalog/templates/catalog/_icons.html `
     $dst/Catalog/templates/catalog/
 
-# стоковые сцены
+# стоковые сцены и логотип
 scp Catalog/static/catalog/stock/*.jpg $dst/Catalog/static/catalog/stock/
+scp Catalog/static/catalog/brand/*.png $dst/Catalog/static/catalog/brand/
 ```
 
 Команды идемпотентны: повторный запуск просто перезапишет изменённое.
@@ -373,16 +380,19 @@ git checkout -f -B main origin/main
 ## 2.9 Обновить клиенты на ПК
 
 Десктоп-клиенты на ПК работают с прод-сервером (так в `.env`), но сортировку,
-иконки и сцены рисуют локально. Копировать нужно **три файла вместе**:
+иконки, логотип и сцены рисуют локально. Копировать нужно **пять файлов
+вместе**:
 
 ```text
 tea_art.py
+tea_brand.py
+tea_format.py
 desktop_showcase.py
 desktop_table.py
 ```
 
 Если обновить только `desktop_*.py`, приложение упадёт с
-`ModuleNotFoundError: No module named 'tea_art'`.
+`ModuleNotFoundError: No module named 'tea_art'` (или `tea_brand`/`tea_format`).
 
 ## 2.10 Откат
 
