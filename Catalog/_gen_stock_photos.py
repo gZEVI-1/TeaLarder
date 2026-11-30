@@ -4,7 +4,9 @@
   * ``Catalog/static/catalog/stock/<сцена>.jpg`` — «стоковые» фотографии
     для сортов без своего снимка (сцена выбирается по типу чая);
   * ``Catalog/templates/catalog/_icons.html`` — SVG-спрайт иконок, чтобы
-    значки на сайте были ровно теми же, что в десктопных клиентах.
+    значки на сайте были ровно теми же, что в десктопных клиентах;
+  * ``Catalog/static/catalog/brand/*.png`` — логотип из ``logos-design``
+    (шапка, подвал, favicon и apple-touch-icon).
 
 Запуск (из корня проекта):
     .venv\\Scripts\\python.exe Catalog/_gen_stock_photos.py
@@ -25,9 +27,13 @@ from tea_art import (  # noqa: E402
     icon_symbols,
     stock_master,
 )
+from tea_brand import BRAND_ASSETS, logo_image  # noqa: E402
 
 STOCK_DIR = os.path.join(
     ROOT, "Catalog", "static", "catalog", "stock"
+)
+BRAND_DIR = os.path.join(
+    ROOT, "Catalog", "static", "catalog", "brand"
 )
 ICONS_PARTIAL = os.path.join(
     ROOT, "Catalog", "templates", "catalog", "_icons.html"
@@ -54,6 +60,20 @@ def write_stock_images() -> int:
     return 0
 
 
+def write_brand_assets() -> int:
+    """Логотип для сайта: шапка/подвал, favicon и apple-touch-icon."""
+    os.makedirs(BRAND_DIR, exist_ok=True)
+    for name, size in BRAND_ASSETS:
+        image = logo_image(size)
+        if image is None:
+            print(f"brand: {name} — нет исходника logos-design/logo-light.png")
+            return 1
+        path = os.path.join(BRAND_DIR, f"{name}.png")
+        image.save(path, format="PNG", optimize=True)
+        print(f"brand: {os.path.relpath(path, ROOT)} {os.path.getsize(path)} b")
+    return 0
+
+
 def write_icons_partial() -> int:
     os.makedirs(os.path.dirname(ICONS_PARTIAL), exist_ok=True)
     markup = icon_symbols()
@@ -75,7 +95,7 @@ def write_icons_partial() -> int:
 def main() -> int:
     write_stock_images()
     write_icons_partial()
-    return 0
+    return write_brand_assets()
 
 
 if __name__ == "__main__":

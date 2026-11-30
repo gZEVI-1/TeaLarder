@@ -8,6 +8,7 @@
 import io
 
 from datetime import timedelta
+from pathlib import Path
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -491,3 +492,40 @@ class TeaArtTests(TestCase):
         self.assertEqual(plural(11, "сорт,сорта,сортов"), "сортов")
         self.assertEqual(plural(21, "сорт,сорта,сортов"), "сорт")
         self.assertEqual(plural(104, "сорт,сорта,сортов"), "сорта")
+
+
+class TeaFormatTests(TestCase):
+    """Цена и оценка форматируются одинаково в десктопе и на сайте."""
+
+    def test_desktop_formatting(self):
+        from tea_format import format_mark, format_price
+
+        self.assertEqual(format_price("7.84"), "7,84 ₽")
+        self.assertEqual(format_price(31), "31 ₽")
+        self.assertEqual(format_price(None), "—")
+        self.assertEqual(format_mark("9.0"), "★ 9")
+        self.assertEqual(format_mark("9.9"), "★ 9,9")
+        self.assertEqual(format_mark(None), "★ —")
+
+
+class TeaBrandTests(TestCase):
+    """Логотип и подписи: один источник для витрины, таблицы и сайта."""
+
+    def test_logo_image_is_square_rgba(self):
+        from tea_brand import logo_image
+
+        image = logo_image(64)
+        self.assertIsNotNone(image)
+        self.assertEqual(image.size, (64, 64))
+        self.assertEqual(image.mode, "RGBA")
+
+    def test_brand_assets_exist_for_site(self):
+        from django.conf import settings
+        from tea_brand import BRAND_ASSETS
+
+        brand_dir = Path(settings.BASE_DIR) / "Catalog" / "static" / "catalog" / "brand"
+        for name, _size in BRAND_ASSETS:
+            path = brand_dir / f"{name}.png"
+            self.assertTrue(path.is_file(), f"нет ассета {path}")
+            with path.open("rb") as handle:
+                self.assertEqual(handle.read(8), b"\x89PNG\r\n\x1a\n")
