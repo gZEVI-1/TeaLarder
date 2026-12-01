@@ -61,7 +61,7 @@ from desktop_showcase import (
     plural_tea,
     rounded_mask,
 )
-from tea_art import motif_for_type, stock_photo
+from tea_art import stock_photo
 from tea_brand import BRAND_NAME, logo_image
 from tea_format import format_mark, format_price
 
@@ -453,10 +453,19 @@ def center_window(window: tk.Misc, width: int, height: int) -> None:
 class TeaTableApp(ctk.CTk):
     """Главное окно админ-клиента: таблица сортов с фильтрами и действиями."""
 
-    def __init__(self, session: requests.Session) -> None:
+    def __init__(
+        self,
+        session: requests.Session,
+        config: dict | None = None,
+        account: dict | None = None,
+    ) -> None:
         super().__init__()
         self.session = session
-        self._read_only = session.auth is None
+        self.client_config = config or {}
+        self.account = account
+        self._read_only = session.auth is None and not session.headers.get(
+            "Authorization"
+        )
         self.api = TeaApi(session, timeout=REQUEST_TIMEOUT)
         self._form_dialog: "TeaFormDialog | None" = None
         self._pending_select_id: int | None = None
@@ -669,7 +678,15 @@ class TeaTableApp(ctk.CTk):
             primary=True,
             icon="refresh",
         )
-        self.refresh_button.grid(row=0, column=6, padx=(0, 20), pady=14)
+        self.refresh_button.grid(row=0, column=6, padx=(0, 8), pady=14)
+
+        self.account_button = self._header_button(
+            header,
+            self._account_label(),
+            self._open_account_menu,
+            width=140,
+        )
+        self.account_button.grid(row=0, column=7, padx=(0, 20), pady=14)
 
         self.create_button.configure(
             state="disabled" if self._read_only else "normal"
@@ -710,6 +727,23 @@ class TeaTableApp(ctk.CTk):
             image=ctk_icon(icon, 16, text_color) if icon else None,
             compound="left",
             state="normal",
+        )
+
+    def _account_label(self) -> str:
+        if not self.account:
+            return "Войти"
+        value = (
+            self.account.get("display_name")
+            or self.account.get("email")
+            or "Аккаунт"
+        )
+        return value if len(value) <= 14 else value[:13] + "…"
+
+    def _open_account_menu(self) -> None:
+        from tea_client import show_account_menu
+
+        show_account_menu(
+            self, self.account_button, self.client_config, self.account
         )
 
     def _build_controls(self) -> None:
@@ -1685,14 +1719,16 @@ class TeaTableApp(ctk.CTk):
         return self._stock_thumb(tea)
 
     def _stock_thumb(self, tea: dict) -> ImageTk.PhotoImage | None:
-        motif = motif_for_type(tea.get("tea_type"))
-        key = "__stock__" + motif
+        # В таблице фото всегда обычное: серым его делает только сайт.
+        key = "__stock__"
         cached = self._thumbs.get(key)
         if cached is not None:
             self._thumbs.move_to_end(key)
             return cached
         try:
-            image = stock_photo(motif, *THUMB_SIZE).convert("RGBA")
+            image = stock_photo(
+                None, *THUMB_SIZE, unavailable=False
+            ).convert("RGBA")
             if THUMB_RADIUS > 0:
                 image.putalpha(rounded_mask(*THUMB_SIZE, THUMB_RADIUS))
             photo = ImageTk.PhotoImage(image, master=self)
@@ -5083,8 +5119,9 @@ class TeaFormDialog(ctk.CTkToplevel):
 
 
 def main() -> None:
-    ctk.set_appearance_mode("light")
-    ctk.set_default_color_theme("green")
+    from tea_client import run_startup
+
+    config, account, token = run_startup()
     logging.basicConfig(
         level=logging.INFO,
         format="%(levelname)s %(name)s: %(message)s",
@@ -5099,7 +5136,11 @@ def main() -> None:
     else:
         session = build_session(username, password)
 
-    app = TeaTableApp(session)
+    if token:
+        session.auth = None
+        session.headers["Authorization"] = f"Token {token}"
+
+    app = TeaTableApp(session, config=config, account=account)
     app.mainloop()
 
 

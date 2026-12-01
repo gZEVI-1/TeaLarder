@@ -12,6 +12,7 @@ dependencies = [
     "customtkinter>=5.0",
     "requests>=2.31",
     "python-dotenv",
+    "keyring>=25.0",
 ]
 [tool.setuptools]
 packages=["tea_larder"]
