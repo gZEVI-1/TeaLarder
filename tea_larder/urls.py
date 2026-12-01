@@ -23,6 +23,8 @@ from django.conf import settings
 from django.conf.urls.static import static
 
 import Catalog.views as catalog_views
+import Catalog.auth_api as auth_api
+import Catalog.auth_pages as auth_pages
 from rest_framework.routers import DefaultRouter
 router = DefaultRouter()
 router.register(r'teas', catalog_views.TeaViewSet ,basename='tea')
@@ -31,10 +33,26 @@ router.register(r'tea-images', catalog_views.TeaImageViewSet, basename='tea-imag
 urlpatterns = [
 
     path('', catalog_views.index_view, name='index'),
+    path('catalog/', catalog_views.types_view, name='types'),
+    path('upload/', catalog_views.upload_view, name='upload'),
     path('tea/<int:pk>/', catalog_views.detail_view, name='detail'),
+
+    path('u/<str:public_id>/', catalog_views.public_index_view, name='public_index'),
+    path('u/<str:public_id>/catalog/', catalog_views.public_types_view, name='public_types'),
+    path('u/<str:public_id>/tea/<int:pk>/', catalog_views.public_detail_view, name='public_detail'),
+
+    path('accounts/google/', auth_api.GoogleStartView.as_view(), name='google-start'),
+    path('accounts/google/callback/', auth_api.GoogleCallbackView.as_view(), name='google-callback'),
+    path('accounts/login/', auth_pages.login_view, name='login'),
+    path('accounts/register/', auth_pages.register_view, name='register'),
+    path('accounts/logout/', auth_pages.logout_view, name='logout'),
+    path('accounts/verify/', auth_pages.verify_view, name='account-verify'),
+    path('accounts/2fa/', auth_pages.two_factor_view, name='account-2fa'),
+    path('accounts/', auth_pages.account_view, name='account'),
 
     path('admin/', admin.site.urls),
     path('api-auth/', include('rest_framework.urls')),
+    path('api/', include('Catalog.auth_urls')),
     path('api/', include(router.urls)),
 
 ]

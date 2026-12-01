@@ -1,10 +1,18 @@
 
 
+from django.conf import settings
 from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied
+from django.db.models import Q
 from django.http import HttpResponseRedirect
 from django.template.response import TemplateResponse
-from Catalog.models import Tea, TeaImage
+from Catalog.models import (
+    ApiToken,
+    EmailCode,
+    Profile,
+    Tea,
+    TeaImage,
+)
 from django.utils import timezone
 from datetime import datetime, timedelta
 from django import forms
@@ -72,7 +80,7 @@ class ChangeCreationDateForm(forms.Form):
 @admin.register(Tea)
 class TeaAdmin(admin.ModelAdmin):
 #------------------LIST DISPLAY-------------------
-    list_display = ('id', 'availability', 'tea_type', 'name', 
+    list_display = ('id', 'owner', 'availability', 'tea_type', 'name', 
                     'place_of_purchase', 'price', 'mark', 'photo', 'place_of_harvest', 'year_of_harvest',
                     'created_at','updated_at')
     
@@ -82,7 +90,7 @@ class TeaAdmin(admin.ModelAdmin):
     
     search_fields = ('id','availability', 'tea_type','name', 'price','description')
 
-    list_filter = ('availability', 'tea_type',
+    list_filter = ('owner', 'availability', 'tea_type',
                       'place_of_harvest',InputFilter,'year_of_harvest','place_of_purchase','name', )
     
     readonly_fields = ('created_at', 'updated_at')
@@ -91,6 +99,20 @@ class TeaAdmin(admin.ModelAdmin):
 
     actions = ['make_available', 'make_unavailable', 'mark_as_new', 'mark_as_old','set_year_of_harvest','set_year_created_at','change_creation_date',
                 'copy_selected', 'copy_selected_with_images', 'copy_and_mark_as_new', 'delete_selected', 'delete_selected_with_images']
+
+    def get_queryset(self, request):
+        queryset = super().get_queryset(request)
+        if request.user.is_superuser or settings.DEPLOYMENT_MODE == "local":
+            return queryset
+        if settings.DEPLOYMENT_MODE == "cloud":
+            return queryset.filter(owner=request.user)
+        return queryset.filter(Q(owner=request.user) | Q(owner__isnull=True))
+
+    def save_model(self, request, obj, form, change):
+        if obj.owner_id is None and not request.user.is_superuser:
+            obj.owner = request.user
+        super().save_model(request, obj, form, change)
+
 #----------------ACTIONS-------------------
 
     @admin.action(description='Make available')
@@ -156,6 +178,7 @@ class TeaAdmin(admin.ModelAdmin):
     def copy_selected(self, request, queryset):
         for tea in queryset:
             tea.pk = None
+            tea.source_key = None
             tea.save()
 
     @admin.action(description='Copy selected with images')
@@ -163,6 +186,7 @@ class TeaAdmin(admin.ModelAdmin):
         for tea in queryset:
             images = tea.images.all()
             tea.pk = None
+            tea.source_key = None
             tea.save()
             for image in images:
                 image.pk = None
@@ -173,6 +197,7 @@ class TeaAdmin(admin.ModelAdmin):
     def copy_and_mark_as_new(self, request, queryset):
         for tea in queryset:
             tea.pk = None
+            tea.source_key = None
             tea.save()
 
     @admin.action(description='Delete selected')
@@ -187,4 +212,33 @@ class TeaAdmin(admin.ModelAdmin):
                 image.delete()
             tea.delete()
 
-    
+
+@admin.register(Profile)
+class ProfileAdmin(admin.ModelAdmin):
+    list_display = (
+        'user', 'public_id', 'display_name', 'role',
+        'showcase_enabled', 'plan', 'is_demo', 'created_at',
+    )
+    list_filter = ('role', 'showcase_enabled', 'plan', 'is_demo')
+    search_fields = ('user__username', 'user__email', 'public_id', 'display_name')
+    readonly_fields = ('created_at', 'updated_at', 'email_verified_at')
+    ordering = ('-created_at',)
+
+
+@admin.register(EmailCode)
+class EmailCodeAdmin(admin.ModelAdmin):
+    list_display = ('email', 'purpose', 'attempts', 'expires_at', 'created_at')
+    list_filter = ('purpose',)
+    search_fields = ('email',)
+    readonly_fields = ('code_hash', 'created_at')
+
+
+@admin.register(ApiToken)
+class ApiTokenAdmin(admin.ModelAdmin):
+    list_display = (
+        'user', 'name', 'prefix', 'created_at', 'last_used_at',
+        'expires_at', 'revoked_at',
+    )
+    search_fields = ('user__username', 'user__email', 'prefix')
+    readonly_fields = ('token_hash', 'prefix', 'created_at', 'last_used_at')
+    ordering = ('-created_at',)

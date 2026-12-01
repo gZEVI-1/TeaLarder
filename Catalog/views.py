@@ -1,13 +1,28 @@
-from django.db.models import F
-from django.db.models.functions import Lower
-from django.shortcuts import get_object_or_404, render
+from urllib.parse import urlencode
+
+from django import forms
+from django.conf import settings
+from django.contrib.admin.views.decorators import staff_member_required
+from django.db.models import Count, F, Q
+from django.shortcuts import get_object_or_404, redirect, render
+from django.templatetags.static import static
+from django.urls import reverse
 
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticatedOrReadOnly
 
-from .models import Tea, TeaImage
+from tea_groups import (
+    GROUP_LABELS,
+    GROUP_TYPES,
+    MAIN_TYPES,
+    group_for_type,
+)
+
+from .forms import TeaUploadForm
+from .models import REGIONS, TEA_TYPES, Profile, Tea, TeaImage
 from .serializers import TeaImageSerializer, TeaSerializer
 
 from django.utils import timezone
@@ -15,89 +30,385 @@ from datetime import timedelta
 
 
 # ---------------------------------------------------------------------------
-# Сортировка витрины
+# Сортировка и фильтры витрины
 # ---------------------------------------------------------------------------
-# Набор полей, подписи, иконки и направление по умолчанию повторяют боковую
-# панель desktop_showcase.py и колонки desktop_table.py — каталог во всех
-# трёх интерфейсах сортируется одинаково.
+# Базовая сортировка «в наличии — впереди» не показывается и не подписывается:
+# она всегда применяется до критериев пользователя. В критериях оставлены
+# только цена, оценка и свежесть (updated_at); на сайте поле называется
+# «Свежесть». Наличие — отдельный фильтр-тумблер, тип/регион/год — фильтры.
 #
 # (ключ, подпись, иконка, направление по умолчанию)
 SORT_OPTIONS = (
-    ("created_at", "Сначала новые", "calendar", "desc"),
-    ("name", "Название", "leaf", "asc"),
-    ("tea_type", "Тип чая", "cup", "asc"),
+    ("updated_at", "Свежесть", "refresh", "desc"),
     ("price", "Цена", "tag", "asc"),
     ("mark", "Оценка", "star", "desc"),
-    ("year_of_harvest", "Год сбора", "clock", "desc"),
-    ("place_of_harvest", "Регион", "pin", "asc"),
-    ("availability", "Наличие", "check", "desc"),
 )
 
-DEFAULT_SORT = "created_at"
+DEFAULT_SORT = ("updated_at", "desc")
+MAX_SORTS = 3
 SORT_DEFAULTS = {
     key: direction for key, _label, _icon, direction in SORT_OPTIONS
 }
 SORT_LABELS = {
     key: label for key, label, _icon, _direction in SORT_OPTIONS
 }
-
-# Выражение для каждого поля. Lower() даёт регистронезависимый порядок для
-# кириллицы, nulls_last=True прячет пустые значения вниз при любом направлении —
-# ровно как в десктопной таблице.
-SORT_EXPRESSIONS = {
-    "created_at": F("created_at"),
-    "name": Lower("name"),
-    "tea_type": Lower("tea_type"),
-    "price": F("price"),
-    "mark": F("mark"),
-    "year_of_harvest": F("year_of_harvest"),
-    "place_of_harvest": Lower("place_of_harvest"),
-    "availability": F("availability"),
+SORT_ICONS = {
+    key: icon for key, _label, icon, _direction in SORT_OPTIONS
 }
 
+# Выражение для каждого поля. nulls_last=True прячет пустые значения вниз
+# при любом направлении.
+SORT_EXPRESSIONS = {
+    "updated_at": F("updated_at"),
+    "price": F("price"),
+    "mark": F("mark"),
+}
 
-def _sort_params(request) -> tuple[str, str]:
-    """Разбирает ?sort= и ?dir=, подставляя безопасные значения по умолчанию."""
-    key = request.GET.get("sort", DEFAULT_SORT)
-    if key not in SORT_EXPRESSIONS:
-        key = DEFAULT_SORT
-    direction = request.GET.get("dir", SORT_DEFAULTS[key])
-    if direction not in ("asc", "desc"):
-        direction = SORT_DEFAULTS[key]
-    return key, direction
+REGION_LABELS = dict(REGIONS)
+TYPE_LABELS = dict(TEA_TYPES)
 
 
-def _order_teas(queryset, key: str, direction: str):
-    expression = SORT_EXPRESSIONS[key]
-    if direction == "desc":
-        order = expression.desc(nulls_last=True)
-    else:
-        order = expression.asc(nulls_last=True)
+def _sort_params(request) -> list[tuple[str, str]]:
+    """Разбирает ?sort=price,mark&dir=asc,desc в список критериев.
+
+    Неизвестные поля отбрасываются, повторы — тоже. Пустой список заменяется
+    сортировкой по умолчанию; старые ссылки на удалённые поля (название,
+    наличие, тип, регион, год) просто открывают каталог по «Свежести».
+    """
+    raw_keys: list[str] = []
+    raw_dirs: list[str] = []
+    for value in request.GET.getlist("sort"):
+        raw_keys.extend(part.strip() for part in value.split(",") if part.strip())
+    for value in request.GET.getlist("dir"):
+        raw_dirs.extend(part.strip() for part in value.split(",") if part.strip())
+
+    result: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for index, key in enumerate(raw_keys):
+        if key not in SORT_EXPRESSIONS or key in seen:
+            continue
+        direction = raw_dirs[index] if index < len(raw_dirs) else SORT_DEFAULTS[key]
+        if direction not in ("asc", "desc"):
+            direction = SORT_DEFAULTS[key]
+        result.append((key, direction))
+        seen.add(key)
+        if len(result) >= MAX_SORTS:
+            break
+    return result or [DEFAULT_SORT]
+
+
+def _filter_params(request) -> dict:
+    """?available=1&type=oolong&region=Yunnan&year=2024."""
+    available = request.GET.get("available", "").strip().lower() in (
+        "1",
+        "true",
+        "on",
+        "yes",
+    )
+    type_key = request.GET.get("type", "").strip()
+    if type_key not in TYPE_LABELS:
+        type_key = ""
+    group_key = request.GET.get("group", "").strip()
+    if group_key not in GROUP_TYPES:
+        group_key = ""
+    year_raw = request.GET.get("year", "").strip()
+    year = int(year_raw) if year_raw.isdigit() else None
+    return {
+        "available": available,
+        "type": type_key,
+        "group": group_key,
+        "region": request.GET.get("region", "").strip(),
+        "year": year,
+    }
+
+
+def _filters_active(filters: dict) -> int:
+    return sum(
+        (
+            bool(filters["available"]),
+            bool(filters["type"]),
+            bool(filters["group"]),
+            bool(filters["region"]),
+            filters["year"] is not None,
+        )
+    )
+
+
+def _with_filters(filters: dict, **changes) -> dict:
+    updated = dict(filters)
+    updated.update(changes)
+    return updated
+
+
+def _catalog_url(sorts: list[tuple[str, str]], filters: dict) -> str:
+    """Ссылка на витрину с сохранением сортировки и фильтров."""
+    params: list[tuple[str, str]] = [
+        ("sort", ",".join(key for key, _direction in sorts)),
+        ("dir", ",".join(direction for _key, direction in sorts)),
+    ]
+    if filters["available"]:
+        params.append(("available", "1"))
+    for key in ("type", "group", "region"):
+        if filters[key]:
+            params.append((key, filters[key]))
+    if filters["year"] is not None:
+        params.append(("year", str(filters["year"])))
+    return "?" + urlencode(params)
+
+
+def _order_teas(queryset, sorts: list[tuple[str, str]]):
+    # Базовая сортировка: доступные сорта всегда впереди. Она не показывается
+    # в панели и не подписывается в заголовке — просто тихо применяется.
+    orders = [F("availability").desc()]
+    for key, direction in sorts:
+        expression = SORT_EXPRESSIONS[key]
+        if direction == "desc":
+            orders.append(expression.desc(nulls_last=True))
+        else:
+            orders.append(expression.asc(nulls_last=True))
     # id — стабильный второй ключ: без него одинаковые значения «прыгают»
     # между запросами, и второй клик по тому же полю выглядит случайным.
-    return queryset.order_by(order, "id")
+    return queryset.order_by(*orders, "id")
 
 
-def _sort_links(key: str, direction: str) -> list[dict]:
-    """Пункты боковой панели: активный пункт переворачивает направление."""
-    links = []
-    for option_key, label, icon, default in SORT_OPTIONS:
-        active = option_key == key
-        if active:
-            next_direction = "asc" if direction == "desc" else "desc"
-        else:
-            next_direction = default
-        links.append(
+def _apply_filters(queryset, filters: dict, exclude: str | None = None):
+    if exclude != "available" and filters["available"]:
+        queryset = queryset.filter(availability=True)
+    if exclude != "type" and filters["type"]:
+        queryset = queryset.filter(tea_type=filters["type"])
+    if exclude != "group" and filters["group"]:
+        queryset = queryset.filter(tea_type__in=GROUP_TYPES[filters["group"]])
+    if exclude != "region" and filters["region"]:
+        queryset = queryset.filter(place_of_harvest=filters["region"])
+    if exclude != "year" and filters["year"] is not None:
+        queryset = queryset.filter(year_of_harvest=filters["year"])
+    return queryset
+
+
+def _filter_options(filters: dict, base_queryset=None) -> dict:
+    """Варианты выпадающих списков с учётом остальных фильтров.
+
+    Для каждого списка применяются все фильтры, кроме его собственного:
+    регион не предлагает значения, которые дадут пустой результат при
+    выбранном типе/годе/наличии. Повторы схлопываются по коду и подписи.
+    """
+    base = base_queryset if base_queryset is not None else Tea.objects.all()
+
+    type_counts: dict[str, int] = {}
+    type_rows = (
+        _apply_filters(base, filters, exclude="type")
+        .values("tea_type")
+        .annotate(total=Count("id"))
+        .order_by()
+    )
+    for row in type_rows:
+        type_counts[row["tea_type"]] = row["total"]
+
+    types = [
+        {"key": code, "label": label, "count": type_counts[code]}
+        for code, label in TEA_TYPES
+        if type_counts.get(code)
+    ]
+    if filters["type"] and not any(
+        item["key"] == filters["type"] for item in types
+    ):
+        types.append(
             {
-                "key": option_key,
-                "label": label,
-                "icon": icon,
-                "active": active,
-                "direction": direction if active else default,
-                "url": f"?sort={option_key}&dir={next_direction}",
+                "key": filters["type"],
+                "label": TYPE_LABELS[filters["type"]],
+                "count": 0,
             }
         )
-    return links
+
+    region_codes = (
+        _apply_filters(base, filters, exclude="region")
+        .exclude(place_of_harvest__isnull=True)
+        .exclude(place_of_harvest="")
+        .values_list("place_of_harvest", flat=True)
+        .order_by()
+        .distinct()
+    )
+    region_by_label: dict[str, str] = {}
+    for code in region_codes:
+        region_by_label.setdefault(REGION_LABELS.get(code, code), code)
+    regions = [
+        {"code": code, "label": label}
+        for label, code in sorted(
+            region_by_label.items(), key=lambda item: item[0].casefold()
+        )
+    ]
+    if filters["region"] and not any(
+        item["code"] == filters["region"] for item in regions
+    ):
+        regions.append(
+            {
+                "code": filters["region"],
+                "label": REGION_LABELS.get(filters["region"], filters["region"]),
+            }
+        )
+        regions.sort(key=lambda item: item["label"].casefold())
+
+    year_values = {
+        year
+        for year in (
+            _apply_filters(base, filters, exclude="year")
+            .exclude(year_of_harvest__isnull=True)
+            .values_list("year_of_harvest", flat=True)
+            .order_by()
+            .distinct()
+        )
+    }
+    years = sorted(year_values, reverse=True)
+    if filters["year"] is not None and filters["year"] not in years:
+        years.append(filters["year"])
+        years.sort(reverse=True)
+
+    return {"types": types, "regions": regions, "years": years}
+
+
+def _add_sort(
+    sorts: list[tuple[str, str]], key: str
+) -> list[tuple[str, str]]:
+    """Первый выбранный критерий заменяет сортировку по свежести."""
+    item = (key, SORT_DEFAULTS[key])
+    if sorts == [DEFAULT_SORT]:
+        return [item]
+    return sorts + [item]
+
+
+def _sort_context(sorts: list[tuple[str, str]], filters: dict) -> dict:
+    """Активные критерии, доступные для добавления поля и ссылки."""
+    active: list[dict] = []
+    sort_fields: list[dict] = []
+    all_fields: list[dict] = []
+    active_keys = {key for key, _direction in sorts}
+
+    for index, (key, direction) in enumerate(sorts):
+        toggled = list(sorts)
+        toggled[index] = (key, "asc" if direction == "desc" else "desc")
+        remaining = sorts[:index] + sorts[index + 1:]
+        if not remaining:
+            remaining = [DEFAULT_SORT]
+        active.append(
+            {
+                "key": key,
+                "label": SORT_LABELS[key],
+                "icon": SORT_ICONS[key],
+                "direction": direction,
+                "reverse": direction == "desc",
+                "arrow": "▼" if direction == "desc" else "▲",
+                "priority": index + 1,
+                "toggle_url": _catalog_url(toggled, filters),
+                "remove_url": _catalog_url(remaining, filters),
+            }
+        )
+        all_fields.append(
+            {
+                "key": key,
+                "label": SORT_LABELS[key],
+                "icon": SORT_ICONS[key],
+                "active": True,
+                "direction": direction,
+                "url": _catalog_url(toggled, filters),
+            }
+        )
+
+    can_add = len(sorts) < MAX_SORTS
+    for key, label, icon, default_direction in SORT_OPTIONS:
+        if key in active_keys:
+            continue
+        add_url = (
+            _catalog_url(_add_sort(sorts, key), filters)
+            if can_add
+            else ""
+        )
+        field = {
+            "key": key,
+            "label": label,
+            "icon": icon,
+            "active": False,
+            "direction": default_direction,
+            "url": add_url,
+        }
+        all_fields.append(field)
+        if can_add:
+            sort_fields.append(field)
+
+    summary = ", ".join(
+        f"{SORT_LABELS[key]} {'▼' if direction == 'desc' else '▲'}"
+        for key, direction in sorts
+    )
+    return {
+        "sorts": sorts,
+        "sort_criteria": active,
+        "sort_fields": sort_fields,
+        "sort_options": all_fields,
+        "sort_summary": summary,
+        "sort_key": sorts[0][0],
+        "sort_reverse": sorts[0][1] == "desc",
+        "sort_default": sorts == [DEFAULT_SORT],
+        "sort_reset_url": _catalog_url([DEFAULT_SORT], filters),
+    }
+
+
+def _filters_summary(filters: dict, options: dict) -> str:
+    parts = []
+    if filters["available"]:
+        parts.append("в наличии")
+    if filters["group"]:
+        parts.append(GROUP_LABELS.get(filters["group"], filters["group"]))
+    if filters["type"]:
+        parts.append(TYPE_LABELS.get(filters["type"], filters["type"]))
+    if filters["region"]:
+        parts.append(
+            next(
+                (
+                    option["label"]
+                    for option in options["regions"]
+                    if option["code"] == filters["region"]
+                ),
+                REGION_LABELS.get(filters["region"], filters["region"]),
+            )
+        )
+    if filters["year"] is not None:
+        parts.append(str(filters["year"]))
+    return " · ".join(parts)
+
+
+def _filter_context(
+    filters: dict,
+    options: dict,
+    sorts: list[tuple[str, str]],
+) -> dict:
+    available_toggle = _with_filters(filters, available=not filters["available"])
+    active_filters = _filters_active(filters)
+    return {
+        "filters": filters,
+        "filters_summary": _filters_summary(filters, options),
+        "filter_options": options,
+        "filters_active": active_filters,
+        "available_toggle_url": _catalog_url(sorts, available_toggle),
+        "filters_reset_url": _catalog_url(sorts, _filter_params_empty()),
+        "sort_param": ",".join(key for key, _direction in sorts),
+        "dir_param": ",".join(direction for _key, direction in sorts),
+        "panel_active_count": active_filters + int(sorts != [DEFAULT_SORT]),
+    }
+
+
+def _filter_params_empty() -> dict:
+    return {
+        "available": False,
+        "type": "",
+        "group": "",
+        "region": "",
+        "year": None,
+    }
+
+
+def _reject_demo_write(user) -> None:
+    profile = getattr(user, "profile", None)
+    if profile is not None and profile.is_demo:
+        raise PermissionDenied("Демо-аккаунт доступен только для просмотра.")
 
 
 class TeaViewSet(viewsets.ModelViewSet):
@@ -105,6 +416,25 @@ class TeaViewSet(viewsets.ModelViewSet):
     queryset = Tea.objects.prefetch_related('images').all()
     serializer_class = TeaSerializer
     permission_classes = [IsAuthenticatedOrReadOnly]
+
+    def get_queryset(self):
+        return _visible_teas(self.request.user).prefetch_related('images')
+
+    def perform_create(self, serializer):
+        _reject_demo_write(self.request.user)
+        # Владельца нельзя подменить через API: он всегда текущий пользователь.
+        if self.request.user.is_authenticated:
+            serializer.save(owner=self.request.user)
+        else:
+            serializer.save()
+
+    def perform_update(self, serializer):
+        _reject_demo_write(self.request.user)
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        _reject_demo_write(self.request.user)
+        instance.delete()
 
     @action(detail=False, methods=['get'])
     def available(self, request):
@@ -143,7 +473,11 @@ class TeaImageViewSet(viewsets.ModelViewSet):
     pagination_class = None
 
     def get_queryset(self):
-        queryset = TeaImage.objects.select_related('tea').order_by('id')
+        queryset = (
+            TeaImage.objects.select_related('tea')
+            .filter(tea__in=_visible_teas(self.request.user))
+            .order_by('id')
+        )
         tea_id = self.request.query_params.get('tea')
         if tea_id in (None, ''):
             return queryset
@@ -153,36 +487,292 @@ class TeaImageViewSet(viewsets.ModelViewSet):
             return queryset.none()
         return queryset.filter(tea_id=tea_id)
 
+    def perform_create(self, serializer):
+        _reject_demo_write(self.request.user)
+        serializer.save()
 
-def index_view(request):
-    """Витрина: сортируемый список сортов (галерею подтягиваем заранее)."""
-    key, direction = _sort_params(request)
-    teas = list(
-        _order_teas(
-            Tea.objects.prefetch_related("images").all(),
-            key,
-            direction,
+    def perform_update(self, serializer):
+        _reject_demo_write(self.request.user)
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        _reject_demo_write(self.request.user)
+        instance.delete()
+
+
+def _visible_teas(user):
+    """Сорта, которые пользователь вправе видеть в API и админке.
+
+    В облаке чужое не видно никогда. В локальном и серверном режимах
+    незанятые записи (до claim_catalog) остаются доступны владельцу
+    инсталляции — иначе первый запуск без аккаунта не покажет каталог.
+    """
+    queryset = Tea.objects.all()
+    if user.is_superuser:
+        return queryset
+    if settings.DEPLOYMENT_MODE == "local":
+        # Локальный режим — одна коллекция на машине; аккаунт здесь только
+        # для переноса данных, а не для разделения.
+        return queryset
+    if not user.is_authenticated:
+        return queryset.none() if settings.DEPLOYMENT_MODE == "cloud" else queryset
+    if settings.DEPLOYMENT_MODE == "cloud":
+        return queryset.filter(owner=user)
+    return queryset.filter(Q(owner=user) | Q(owner__isnull=True))
+
+
+def _catalog_context(
+    request,
+    base_queryset,
+    *,
+    home_url,
+    catalog_url,
+    detail_url_name,
+    public_profile=None,
+):
+    """Общий контекст витрины: фильтры, сортировка и ссылки пространства."""
+    sorts = _sort_params(request)
+    filters = _filter_params(request)
+    teas = list(_order_teas(_apply_filters(base_queryset, filters), sorts))
+    context = {
+        "teas": teas,
+        "total": len(teas),
+        "home_url": home_url,
+        "catalog_url": catalog_url,
+        "detail_url_name": detail_url_name,
+        "public_profile": public_profile,
+    }
+    context.update(_sort_context(sorts, filters))
+    context.update(
+        _filter_context(
+            filters,
+            _filter_options(filters, base_queryset),
+            sorts,
         )
     )
+    return context
+
+
+def index_view(request):
+    """Витрина: фильтры, несколько критериев сортировки, готовая галерея."""
+    if settings.DEPLOYMENT_MODE == "cloud":
+        demo = (
+            Profile.objects.filter(is_demo=True, showcase_enabled=True)
+            .select_related("user")
+            .first()
+        )
+        return render(
+            request,
+            "catalog/landing.html",
+            {
+                "home_url": "/",
+                "catalog_url": "/catalog/",
+                "demo_url": f"/u/{demo.public_id}/" if demo else "",
+                "google_enabled": bool(
+                    settings.GOOGLE_CLIENT_ID and settings.GOOGLE_CLIENT_SECRET
+                ),
+            },
+        )
+    context = _catalog_context(
+        request,
+        Tea.objects.prefetch_related("images").all(),
+        home_url=reverse("index"),
+        catalog_url=reverse("types"),
+        detail_url_name="detail",
+    )
+    return render(request, "catalog/index.html", context)
+
+
+def _types_context(base_queryset, *, home_url, catalog_url, public_profile=None):
+    stats = {
+        key: {"total": 0, "available": 0}
+        for key, _label, _types in MAIN_TYPES
+    }
+    rows = (
+        base_queryset.values("tea_type")
+        .annotate(
+            total=Count("id"),
+            available=Count("id", filter=Q(availability=True)),
+        )
+        .order_by()
+    )
+    for row in rows:
+        group = group_for_type(row["tea_type"])
+        bucket = stats.get(group)
+        if bucket is None:
+            continue
+        bucket["total"] += row["total"]
+        bucket["available"] += row["available"]
+
+    groups = []
+    for key, label, _types in MAIN_TYPES:
+        data = stats[key]
+        if not data["total"]:
+            continue
+        groups.append(
+            {
+                "key": key,
+                "label": label,
+                "image": static(f"catalog/types/{key}.jpg"),
+                "total": data["total"],
+                "available": data["available"],
+                "url": f"{home_url}?group={key}",
+            }
+        )
+
+    total = sum(data["total"] for data in stats.values())
+    available = sum(data["available"] for data in stats.values())
+    return {
+        "groups": groups,
+        "total": total,
+        "available": available,
+        "unavailable": total - available,
+        "home_url": home_url,
+        "catalog_url": catalog_url,
+        "public_profile": public_profile,
+    }
+
+
+def types_view(request):
+    """Обзор каталога: распределение по основным группам, без конкретных сортов."""
+    if settings.DEPLOYMENT_MODE == "cloud":
+        if not request.user.is_authenticated:
+            return redirect("index")
+        base = Tea.objects.filter(owner=request.user)
+    else:
+        base = Tea.objects.all()
     return render(
         request,
-        "catalog/index.html",
+        "catalog/types.html",
+        _types_context(
+            base,
+            home_url=reverse("index"),
+            catalog_url=reverse("types"),
+        ),
+    )
+
+
+def _public_profile_or_404(public_id):
+    return get_object_or_404(
+        Profile.objects.select_related("user"),
+        public_id=public_id,
+        showcase_enabled=True,
+    )
+
+
+def public_index_view(request, public_id):
+    profile = _public_profile_or_404(public_id)
+    base = Tea.objects.filter(owner=profile.user).prefetch_related("images")
+    context = _catalog_context(
+        request,
+        base,
+        home_url=f"/u/{public_id}/",
+        catalog_url=f"/u/{public_id}/catalog/",
+        detail_url_name="public_detail",
+        public_profile=profile,
+    )
+    return render(request, "catalog/index.html", context)
+
+
+def public_types_view(request, public_id):
+    profile = _public_profile_or_404(public_id)
+    base = Tea.objects.filter(owner=profile.user)
+    return render(
+        request,
+        "catalog/types.html",
+        _types_context(
+            base,
+            home_url=f"/u/{public_id}/",
+            catalog_url=f"/u/{public_id}/catalog/",
+            public_profile=profile,
+        ),
+    )
+
+
+@staff_member_required
+def upload_view(request):
+    """Служебная страница: обложка и галерея сорта, без ссылки в меню."""
+    form = TeaUploadForm(request.POST or None, request.FILES or None)
+    tea = None
+    result = None
+    available = _visible_teas(request.user)
+
+    if request.method == "POST" and form.is_valid():
+        tea = available.filter(pk=form.cleaned_data["tea_id"]).first()
+        if tea is None:
+            form.add_error(
+                "tea_id",
+                f"Сорт с ID {form.cleaned_data['tea_id']} не найден.",
+            )
+        else:
+            cover = form.cleaned_data.get("photo")
+            cover_saved = False
+            if cover:
+                tea.photo = cover
+                tea.save()
+                cover_saved = True
+
+            image_field = forms.ImageField()
+            created = 0
+            skipped: list[str] = []
+            for upload in request.FILES.getlist("images"):
+                try:
+                    image_field.clean(upload)
+                except forms.ValidationError:
+                    skipped.append(upload.name)
+                    continue
+                TeaImage.objects.create(tea=tea, image=upload)
+                created += 1
+
+            result = {
+                "cover": cover_saved,
+                "created": created,
+                "skipped": skipped,
+            }
+
+    return render(
+        request,
+        "catalog/upload.html",
         {
-            "teas": teas,
-            "total": len(teas),
-            "sort_key": key,
-            "sort_reverse": direction == "desc",
-            "sort_label": SORT_LABELS[key],
-            "sort_options": _sort_links(key, direction),
-            "direction_links": {
-                "asc": f"?sort={key}&dir=asc",
-                "desc": f"?sort={key}&dir=desc",
-            },
+            "form": form,
+            "tea": tea,
+            "result": result,
+            "gallery_count": tea.images.count() if tea else 0,
+            "home_url": reverse("index"),
+            "catalog_url": reverse("types"),
         },
     )
 
 
 def detail_view(request, pk):
     """Витрина: детальная страница сорта."""
-    tea = get_object_or_404(Tea, pk=pk)
-    return render(request, "catalog/tea_detail.html", {"tea": tea})
+    if settings.DEPLOYMENT_MODE == "cloud":
+        if not request.user.is_authenticated:
+            return redirect("index")
+        tea = get_object_or_404(Tea, pk=pk, owner=request.user)
+    else:
+        tea = get_object_or_404(Tea, pk=pk)
+    return render(
+        request,
+        "catalog/tea_detail.html",
+        {
+            "tea": tea,
+            "home_url": reverse("index"),
+            "catalog_url": reverse("types"),
+        },
+    )
+
+
+def public_detail_view(request, public_id, pk):
+    profile = _public_profile_or_404(public_id)
+    tea = get_object_or_404(Tea, pk=pk, owner=profile.user)
+    return render(
+        request,
+        "catalog/tea_detail.html",
+        {
+            "tea": tea,
+            "home_url": f"/u/{public_id}/",
+            "catalog_url": f"/u/{public_id}/catalog/",
+            "public_profile": profile,
+        },
+    )

@@ -41,6 +41,37 @@ DEBUG = os.getenv('DEBUG', 'False') == 'True'
 ALLOWED_HOSTS = env_list("ALLOWED_HOSTS", "127.0.0.1,localhost")
 
 
+# ---------------------------------------------------------------------------
+# Аккаунты и режимы (этап 7)
+# ---------------------------------------------------------------------------
+# local        — всё на машине пользователя, сайт наружу не смотрит;
+# self_hosted  — свой сервер, аккаунт владельца рекомендуется;
+# cloud        — общий сервер с разделением данных по аккаунтам.
+DEPLOYMENT_MODE = os.getenv("DEPLOYMENT_MODE", "local").strip().lower()
+if DEPLOYMENT_MODE not in {"local", "self_hosted", "cloud"}:
+    DEPLOYMENT_MODE = "local"
+
+# Внешний адрес инсталляции: используется в письмах и OAuth-redirect.
+SITE_URL = os.getenv("SITE_URL", "http://127.0.0.1:8000").rstrip("/")
+REGISTRATION_OPEN = os.getenv("REGISTRATION_OPEN", "True").strip().lower() in (
+    "1", "true", "yes", "on",
+)
+
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
+GOOGLE_REDIRECT_URI = os.getenv(
+    "GOOGLE_REDIRECT_URI", f"{SITE_URL}/accounts/google/callback/"
+).strip()
+
+AUTHENTICATION_BACKENDS = [
+    "Catalog.auth.EmailBackend",
+    "django.contrib.auth.backends.ModelBackend",
+]
+LOGIN_URL = "/accounts/login/"
+LOGIN_REDIRECT_URL = "/"
+LOGOUT_REDIRECT_URL = "/"
+
+
 # Application definition
 
 REST_FRAMEWORK = {
@@ -49,6 +80,7 @@ REST_FRAMEWORK = {
         'rest_framework.permissions.IsAuthenticatedOrReadOnly',
     ],
     'DEFAULT_AUTHENTICATION_CLASSES': [
+        'Catalog.auth.ApiTokenAuthentication',
         'rest_framework.authentication.SessionAuthentication',
         'rest_framework.authentication.BasicAuthentication',
     ],
@@ -153,18 +185,47 @@ STATIC_ROOT = BASE_DIR / 'staticfiles'
 
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
+#
+# Без EMAIL_HOST письма печатаются в консоль (DEBUG) или отбрасываются:
+# так проект остаётся работоспособным без настроенного SMTP. Для боевой
+# отправки достаточно заполнить EMAIL_HOST/EMAIL_PORT/EMAIL_HOST_USER/
+# EMAIL_HOST_PASSWORD в .env.
+DEFAULT_FROM_EMAIL = os.getenv(
+    "DEFAULT_FROM_EMAIL", "Tea Larder <no-reply@tea-larder.local>"
+)
 
-MAILERS = {
-    'default': {
-        # В разработке письма печатаются в консоль; в проде проект почту не
-        # отправляет, поэтому dummy-бэкенд (а не dev-only console).
-        'BACKEND': (
-            'django.core.mail.backends.console.EmailBackend'
-            if DEBUG
-            else 'django.core.mail.backends.dummy.EmailBackend'
-        ),
-    },
+_email_options = {
+    "host": os.getenv("EMAIL_HOST", "").strip(),
+    "port": int(os.getenv("EMAIL_PORT", "587") or 587),
+    "username": os.getenv("EMAIL_HOST_USER", "").strip(),
+    "password": os.getenv("EMAIL_HOST_PASSWORD", ""),
+    "use_tls": os.getenv("EMAIL_USE_TLS", "True").strip().lower() in (
+        "1", "true", "yes", "on",
+    ),
+    "use_ssl": os.getenv("EMAIL_USE_SSL", "False").strip().lower() in (
+        "1", "true", "yes", "on",
+    ),
 }
+
+if _email_options["host"]:
+    MAILERS = {
+        "default": {
+            "BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+            "OPTIONS": _email_options,
+        },
+    }
+else:
+    MAILERS = {
+        "default": {
+            # В разработке письма печатаются в консоль; в проде без SMTP
+            # используется dummy-бэкенд.
+            "BACKEND": (
+                "django.core.mail.backends.console.EmailBackend"
+                if DEBUG
+                else "django.core.mail.backends.dummy.EmailBackend"
+            ),
+        },
+    }
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'

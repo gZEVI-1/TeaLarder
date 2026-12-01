@@ -340,35 +340,80 @@ class VitrineViewTests(TestCase):
         self.assertIn("teas", response.context)
         self.assertContains(response, "Лун Цзин")
 
-    def test_index_uses_stock_photo_when_no_photo(self):
+    def test_index_uses_single_stock_photo_when_no_photo(self):
         response = self.client.get(reverse("index"))
-        # Своей фотографии нет — подставляется стоковая сцена по типу чая.
-        self.assertContains(response, "catalog/stock/green.jpg")
+        # Своей фотографии нет — подставляется единая картинка с листочками.
+        self.assertContains(response, "catalog/stock/leaves.jpg")
         self.assertNotContains(response, "placeholder.png")
 
-    def test_index_default_sort_is_newest_first(self):
+    def test_unavailable_sort_gets_gray_stock_photo(self):
+        Tea.objects.filter(pk=self.tea.pk).update(availability=False)
+        response = self.client.get(reverse("index"))
+        self.assertContains(response, "tea-card-media is-unavailable")
+
+    def test_index_default_sort_is_freshest_first(self):
         fresh = Tea.objects.create(
             name="Свежий", place_of_purchase="магазин", tea_type="red"
         )
         old = Tea.objects.create(
             name="Старый", place_of_purchase="магазин", tea_type="red"
         )
-        # auto_now_add игнорирует переданное значение — дату правим запросом.
+        # auto_now игнорирует переданное значение — дату правим запросом.
         Tea.objects.filter(pk=old.pk).update(
-            created_at=timezone.now() - timedelta(days=30)
+            updated_at=timezone.now() - timedelta(days=30)
+        )
+        Tea.objects.filter(pk=self.tea.pk).update(
+            updated_at=timezone.now() - timedelta(days=2)
         )
         response = self.client.get(reverse("index"))
         teas = list(response.context["teas"])
         self.assertEqual(teas[0], fresh)
         self.assertEqual(teas[-1], old)
-        self.assertEqual(response.context["sort_key"], "created_at")
+        self.assertEqual(response.context["sort_key"], "updated_at")
         self.assertTrue(response.context["sort_reverse"])
 
-    def test_index_sorts_by_name_ascending(self):
-        Tea.objects.create(name="Ассам", place_of_purchase="магазин")
-        response = self.client.get(reverse("index"), {"sort": "name", "dir": "asc"})
-        names = [tea.name for tea in response.context["teas"]]
-        self.assertEqual(names, sorted(names, key=str.casefold))
+    def test_available_items_always_come_first(self):
+        unavailable = Tea.objects.create(
+            name="Нет в наличии",
+            place_of_purchase="магазин",
+            tea_type="red",
+            price="1.00",
+        )
+        unavailable.availability = False
+        unavailable.save(update_fields=["availability"])
+        response = self.client.get(
+            reverse("index"), {"sort": "price", "dir": "asc"}
+        )
+        ids = [tea.pk for tea in response.context["teas"]]
+        # По цене отсутствующий сорт был бы первым, но базовая сортировка
+        # по наличию всегда поднимает доступные сорта наверх.
+        self.assertLess(ids.index(self.tea.pk), ids.index(unavailable.pk))
+
+    def test_index_supports_multiple_sort_criteria(self):
+        cheap = Tea.objects.create(
+            name="Дешёвый", place_of_purchase="магазин",
+            tea_type="red", price="5.00", mark="1.0",
+        )
+        same_price_high = Tea.objects.create(
+            name="Дорогой с высокой оценкой", place_of_purchase="магазин",
+            tea_type="red", price="10.00", mark="9.0",
+        )
+        same_price_low = Tea.objects.create(
+            name="Дорогой с низкой оценкой", place_of_purchase="магазин",
+            tea_type="red", price="10.00", mark="4.0",
+        )
+        response = self.client.get(
+            reverse("index"), {"sort": "price,mark", "dir": "asc,desc"}
+        )
+        teas = list(response.context["teas"])
+        self.assertEqual(
+            [tea.pk for tea in teas],
+            [cheap.pk, same_price_high.pk, same_price_low.pk, self.tea.pk],
+        )
+        criteria = response.context["sort_criteria"]
+        self.assertEqual([item["key"] for item in criteria], ["price", "mark"])
+        self.assertEqual([item["priority"] for item in criteria], [1, 2])
+        self.assertEqual(response.context["sort_summary"], "Цена ▲, Оценка ▼")
 
     def test_index_sorts_by_price_descending_with_empty_last(self):
         Tea.objects.create(
@@ -389,8 +434,23 @@ class VitrineViewTests(TestCase):
             reverse("index"), {"sort": ";;", "dir": "sideways"}
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.context["sort_key"], "created_at")
+        self.assertEqual(response.context["sort_key"], "updated_at")
         self.assertTrue(response.context["sort_reverse"])
+
+    def test_index_ignores_removed_sort_fields(self):
+        for key in (
+            "name",
+            "availability",
+            "created_at",
+            "tea_type",
+            "year_of_harvest",
+            "place_of_harvest",
+        ):
+            response = self.client.get(
+                reverse("index"), {"sort": key, "dir": "asc"}
+            )
+            self.assertEqual(response.context["sort_key"], "updated_at")
+            self.assertTrue(response.context["sort_reverse"])
 
     def test_index_mark_sort_puts_unrated_last(self):
         Tea.objects.create(
@@ -403,16 +463,177 @@ class VitrineViewTests(TestCase):
         self.assertEqual(marks[0], 9)
         self.assertIsNone(marks[-1])
 
-    def test_sort_panel_marks_active_field_and_toggles_direction(self):
+    def test_sort_panel_marks_active_field_and_adds_criteria(self):
         response = self.client.get(
             reverse("index"), {"sort": "price", "dir": "asc"}
         )
-        options = {item["key"]: item for item in response.context["sort_options"]}
-        self.assertTrue(options["price"]["active"])
+        criteria = response.context["sort_criteria"]
+        self.assertEqual(criteria[0]["key"], "price")
         # Повторный клик по активному полю переворачивает направление.
-        self.assertIn("dir=desc", options["price"]["url"])
-        self.assertFalse(options["name"]["active"])
-        self.assertIn("dir=asc", options["name"]["url"])
+        self.assertIn("dir=desc", criteria[0]["toggle_url"])
+
+        options = {
+            item["key"]: item
+            for item in response.context["sort_options"]
+        }
+        self.assertEqual(set(options), {"updated_at", "price", "mark"})
+        self.assertFalse(options["mark"]["active"])
+        # Неактивное поле добавляется вторым критерием, а не заменяет первый.
+        self.assertIn("sort=price%2Cmark", options["mark"]["url"])
+        self.assertIn("dir=asc%2Cdesc", options["mark"]["url"])
+
+        # Из сортировки по умолчанию первый выбранный критерий заменяет
+        # «Свежесть», иначе она оставалась бы главной.
+        default_response = self.client.get(reverse("index"))
+        default_options = {
+            item["key"]: item
+            for item in default_response.context["sort_options"]
+        }
+        self.assertIn("sort=price", default_options["price"]["url"])
+        self.assertNotIn("updated_at", default_options["price"]["url"])
+
+    def test_availability_toggle_filters_and_preserves_sort(self):
+        Tea.objects.create(
+            name="Нет в наличии",
+            place_of_purchase="магазин",
+            availability=False,
+        )
+        response = self.client.get(
+            reverse("index"), {"available": "1", "sort": "price", "dir": "desc"}
+        )
+        names = [tea.name for tea in response.context["teas"]]
+        self.assertIn("Лун Цзин", names)
+        self.assertNotIn("Нет в наличии", names)
+        self.assertTrue(response.context["filters"]["available"])
+        self.assertIn("sort=price", response.context["available_toggle_url"])
+        self.assertNotIn("available=1", response.context["available_toggle_url"])
+
+    def test_type_region_and_year_filters(self):
+        oolong = Tea.objects.create(
+            name="Габа",
+            place_of_purchase="магазин",
+            tea_type="oolongGaba",
+            place_of_harvest="Taiwan",
+            year_of_harvest=2023,
+        )
+        response = self.client.get(
+            reverse("index"), {"type": "oolongGaba"}
+        )
+        self.assertEqual(
+            [tea.pk for tea in response.context["teas"]], [oolong.pk]
+        )
+
+        response = self.client.get(
+            reverse("index"), {"region": "Zhejiang", "year": "2024"}
+        )
+        self.assertEqual(
+            [tea.pk for tea in response.context["teas"]], [self.tea.pk]
+        )
+
+        options = self.client.get(reverse("index")).context["filter_options"]
+        self.assertIn(2024, options["years"])
+        self.assertIn(
+            {"code": "Zhejiang", "label": "Чжэцзян"}, options["regions"]
+        )
+        self.assertEqual(options["types"][0]["key"], "green")
+
+    def test_type_filter_uses_exact_types_not_groups(self):
+        north = Tea.objects.create(
+            name="Северный улун",
+            place_of_purchase="магазин",
+            tea_type="oolongNF",
+        )
+        south = Tea.objects.create(
+            name="Южный улун",
+            place_of_purchase="магазин",
+            tea_type="oolongSF",
+        )
+        options = self.client.get(reverse("index")).context["filter_options"]
+        labels = [item["label"] for item in options["types"]]
+        self.assertIn("Улун северо-фуцзяньский", labels)
+        self.assertIn("Улун южно-фуцзяньский", labels)
+        self.assertNotIn("Улун", labels)
+
+        response = self.client.get(
+            reverse("index"), {"type": "oolongNF"}
+        )
+        self.assertEqual(
+            [tea.pk for tea in response.context["teas"]], [north.pk]
+        )
+        self.assertNotIn(south.pk, [tea.pk for tea in response.context["teas"]])
+
+    def test_group_filter_keeps_overview_sections_working(self):
+        north = Tea.objects.create(
+            name="Северный улун",
+            place_of_purchase="магазин",
+            tea_type="oolongNF",
+        )
+        south = Tea.objects.create(
+            name="Южный улун",
+            place_of_purchase="магазин",
+            tea_type="oolongSF",
+        )
+        response = self.client.get(reverse("index"), {"group": "oolong"})
+        ids = [tea.pk for tea in response.context["teas"]]
+        self.assertIn(north.pk, ids)
+        self.assertIn(south.pk, ids)
+        self.assertNotIn(self.tea.pk, ids)
+
+    def test_filter_options_have_no_duplicates_or_empty_regions(self):
+        # Два сорта в одном регионе не должны давать две одинаковые строки.
+        Tea.objects.create(
+            name="Ещё чжэцзянский",
+            place_of_purchase="магазин",
+            tea_type="green",
+            place_of_harvest="Zhejiang",
+        )
+        Tea.objects.create(
+            name="Габа",
+            place_of_purchase="магазин",
+            tea_type="oolongGaba",
+            place_of_harvest="Taiwan",
+        )
+        options = self.client.get(reverse("index")).context["filter_options"]
+        zhejiang = [
+            item for item in options["regions"] if item["code"] == "Zhejiang"
+        ]
+        self.assertEqual(len(zhejiang), 1)
+
+        # При выбранном улуне Чжэцзян (только зелёные сорта) недоступен.
+        options = self.client.get(
+            reverse("index"), {"group": "oolong"}
+        ).context["filter_options"]
+        codes = {item["code"] for item in options["regions"]}
+        self.assertIn("Taiwan", codes)
+        self.assertNotIn("Zhejiang", codes)
+
+    def test_types_page_shows_only_main_groups(self):
+        Tea.objects.create(
+            name="Габа",
+            place_of_purchase="магазин",
+            tea_type="oolongGaba",
+        )
+        response = self.client.get(reverse("types"))
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "catalog/types.html")
+        self.assertEqual(response.context["total"], 2)
+        groups = {group["key"]: group for group in response.context["groups"]}
+        self.assertEqual(groups["oolong"]["total"], 1)
+        self.assertEqual(groups["green"]["total"], 1)
+        self.assertContains(response, "Зелёный")
+        self.assertContains(response, "?group=green")
+        self.assertContains(response, "catalog/types/green.jpg")
+        self.assertContains(response, "В наличии")
+        self.assertContains(response, "смотреть")
+        self.assertNotContains(response, "type-card-count")
+        self.assertNotContains(response, "type-card-bar")
+        # На обзоре нет конкретных сортов.
+        self.assertNotContains(response, "Лун Цзин")
+
+    def test_catalog_button_leads_to_types_page(self):
+        response = self.client.get(reverse("index"))
+        self.assertContains(response, f'href="{reverse("types")}"')
+        self.assertContains(response, "Каталог")
 
     def test_detail_status_template_and_context(self):
         response = self.client.get(reverse("detail", args=[self.tea.pk]))
@@ -448,6 +669,89 @@ class VitrineViewTests(TestCase):
         self.assertEqual(response.context["tea"].images.count(), 1)
 
 
+@override_settings(STORAGES=IN_MEMORY_STORAGES)
+class UploadPageTests(TestCase):
+    """Служебная страница загрузки обложки и галереи."""
+
+    def setUp(self):
+        self.tea = Tea.objects.create(
+            name="Лун Цзин",
+            place_of_purchase="Чайный дом",
+            tea_type="green",
+        )
+        self.staff = get_user_model().objects.create_user(
+            username="uploader",
+            password="secret",
+            is_staff=True,
+        )
+
+    def test_page_is_not_linked_from_catalog(self):
+        response = self.client.get(reverse("index"))
+        self.assertNotContains(response, reverse("upload"))
+
+    def test_anonymous_is_redirected_to_admin_login(self):
+        response = self.client.get(reverse("upload"))
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/admin/login/", response.url)
+
+    def test_staff_opens_upload_page(self):
+        self.client.force_login(self.staff)
+        response = self.client.get(reverse("upload"))
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "catalog/upload.html")
+        self.assertContains(response, "Загрузка изображений")
+
+    def test_upload_cover_and_multiple_gallery_images(self):
+        self.client.force_login(self.staff)
+        response = self.client.post(
+            reverse("upload"),
+            {
+                "tea_id": self.tea.pk,
+                "photo": png_upload("cover.png"),
+                "images": [
+                    png_upload("one.png"),
+                    png_upload("two.png"),
+                ],
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.tea.refresh_from_db()
+        self.assertTrue(self.tea.photo)
+        self.assertEqual(self.tea.images.count(), 2)
+        self.assertEqual(response.context["result"]["created"], 2)
+        self.assertTrue(response.context["result"]["cover"])
+        self.assertContains(response, "Обложка обновлена")
+
+    def test_missing_tea_id_reports_error(self):
+        self.client.force_login(self.staff)
+        response = self.client.post(
+            reverse("upload"), {"tea_id": 999999}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "не найден")
+        self.assertEqual(TeaImage.objects.count(), 0)
+
+    def test_non_image_gallery_file_is_skipped(self):
+        self.client.force_login(self.staff)
+        response = self.client.post(
+            reverse("upload"),
+            {
+                "tea_id": self.tea.pk,
+                "images": [
+                    SimpleUploadedFile(
+                        "notes.txt",
+                        b"not an image",
+                        content_type="text/plain",
+                    )
+                ],
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(TeaImage.objects.count(), 0)
+        self.assertEqual(response.context["result"]["created"], 0)
+        self.assertEqual(response.context["result"]["skipped"], ["notes.txt"])
+
+
 class TeaArtTests(TestCase):
     """Общая графика: десктоп и сайт должны получать один и тот же рисунок."""
 
@@ -463,6 +767,17 @@ class TeaArtTests(TestCase):
         self.assertEqual(motif_for_type("oolong"), "oolong")
         self.assertEqual(motif_for_type(None), "other")
         self.assertEqual(len(MOTIF_TITLES), 9)
+
+    def test_stock_photo_is_single_and_can_be_gray(self):
+        from tea_art import stock_photo
+
+        colored = stock_photo("green", 120, 90)
+        other_type = stock_photo("puerSHU", 120, 90)
+        self.assertEqual(colored.tobytes(), other_type.tobytes())
+
+        gray = stock_photo("green", 120, 90, unavailable=True)
+        red, green, blue = gray.getpixel((60, 45))
+        self.assertEqual((red, green, blue), (red, red, red))
 
     def test_icon_is_transparent_where_empty(self):
         from tea_art import icon
