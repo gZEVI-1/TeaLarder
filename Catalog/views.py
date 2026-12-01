@@ -662,6 +662,7 @@ def _public_profile_or_404(public_id):
         Profile.objects.select_related("user"),
         public_id=public_id,
         showcase_enabled=True,
+        user__is_active=True,
     )
 
 
