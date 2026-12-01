@@ -65,6 +65,7 @@ COLOR_ACCENT = "#5F7534"
 COLOR_ACCENT_HOVER = "#4C5F29"
 COLOR_SOFT = "#EFF0DF"
 COLOR_DANGER = "#A23B2A"
+COLOR_WARN = "#B9822E"
 FONT = "Segoe UI"
 
 CONFIG_DIR = Path(os.getenv("APPDATA") or (Path.home() / ".tealarder")) / "TeaLarder"
@@ -257,6 +258,20 @@ class AuthClient:
 
     def setup_2fa(self, token: str) -> dict:
         return self._request("POST", "/api/auth/2fa/setup/", token=token)
+
+    def send_email_code(self, email: str, purpose: str = "verify") -> dict:
+        return self._request(
+            "POST",
+            "/api/auth/email-code/",
+            json={"email": email, "purpose": purpose},
+        )
+
+    def verify_email_code(self, email: str, code: str, purpose: str = "verify") -> dict:
+        return self._request(
+            "POST",
+            "/api/auth/email-code/verify/",
+            json={"email": email, "purpose": purpose, "code": code},
+        )
 
     def confirm_2fa(self, token: str, code: str) -> dict:
         return self._request(
@@ -891,7 +906,7 @@ class SettingsWindow(ctk.CTkToplevel):
         self.client = AuthClient(self.base_url)
         self.token = load_token(self.base_url)
         self.title("Tea Larder — настройки аккаунта")
-        self.geometry("560x560")
+        self.geometry("560x640")
         self.resizable(False, False)
         self.configure(fg_color=COLOR_BG)
 
@@ -906,6 +921,41 @@ class SettingsWindow(ctk.CTkToplevel):
 
         body = ctk.CTkFrame(self, fg_color="transparent")
         body.pack(fill="both", expand=True, padx=24)
+
+        if not user.get("email_verified"):
+            ctk.CTkLabel(
+                body, text="Почта не подтверждена", font=(FONT, 9, "bold"),
+                text_color=COLOR_WARN, anchor="w",
+            ).pack(fill="x")
+            verify_row = ctk.CTkFrame(body, fg_color="transparent")
+            verify_row.pack(fill="x", pady=(2, 8))
+            self.verify_entry = ctk.CTkEntry(
+                verify_row, height=30, corner_radius=8,
+                border_color=COLOR_BORDER, fg_color=COLOR_SURFACE,
+                placeholder_text="Код из письма", font=(FONT, 10),
+            )
+            self.verify_entry.pack(side="left", fill="x", expand=True)
+            ctk.CTkButton(
+                verify_row,
+                text="Код",
+                command=self._send_verify,
+                width=62,
+                height=30,
+                fg_color=COLOR_SOFT,
+                hover_color=COLOR_BORDER,
+                text_color=COLOR_TEXT,
+                font=(FONT, 9),
+            ).pack(side="left", padx=(4, 4))
+            ctk.CTkButton(
+                verify_row,
+                text="OK",
+                command=self._confirm_verify,
+                width=44,
+                height=30,
+                fg_color=COLOR_ACCENT,
+                hover_color=COLOR_ACCENT_HOVER,
+                font=(FONT, 9, "bold"),
+            ).pack(side="left")
 
         ctk.CTkLabel(
             body, text="Имя", font=(FONT, 10, "bold"), text_color=COLOR_TEXT
@@ -1000,6 +1050,32 @@ class SettingsWindow(ctk.CTkToplevel):
 
         self.transient(master)
         self.grab_set()
+
+    def _send_verify(self):
+        if not self.token:
+            self.error_label.configure(text="Нужен вход в аккаунт.")
+            return
+        try:
+            self.client.send_email_code(self.user.get("email", ""))
+        except AuthError as exc:
+            self.error_label.configure(text=str(exc))
+            return
+        self.error_label.configure(text="Код отправлен на почту.")
+
+    def _confirm_verify(self):
+        if not self.token:
+            self.error_label.configure(text="Нужен вход в аккаунт.")
+            return
+        try:
+            self.client.verify_email_code(
+                self.user.get("email", ""), self.verify_entry.get().strip()
+            )
+        except AuthError as exc:
+            self.error_label.configure(text=str(exc))
+            return
+        self.user["email_verified"] = True
+        self.error_label.configure(text="Почта подтверждена.")
+        self.verify_entry.master.destroy()
 
     def _save(self):
         if not self.token:
