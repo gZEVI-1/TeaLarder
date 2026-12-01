@@ -20,7 +20,7 @@ import random
 import re
 from functools import lru_cache
 
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 # ---------------------------------------------------------------------------
 # Иконки
@@ -1619,6 +1619,58 @@ _BUILDERS = {
 }
 
 
+# --- Единая стоковая картинка: два листочка ---------------------------------
+#
+# Витрина показывает один и тот же простой рисунок для всех сортов без своего
+# фото: так карточки не различаются «случайными» сценами, а отсутствие снимка
+# читается сразу. Для отсутствующих в наличии картинка обесцвечивается.
+
+
+@lru_cache(maxsize=2)
+def simple_stock_master() -> Image.Image:
+    """Два чайных листочка на светлом льне (900×675), кэшируется."""
+    width, height = MASTER_SIZE[0] * 2, MASTER_SIZE[1] * 2
+    image = _gradient((width, height), (246, 240, 227), (226, 214, 191))
+    image = _linen(image)
+
+    leaves = (
+        (
+            _leaf_poly(
+                width * 0.425,
+                height * 0.47,
+                height * 0.44,
+                height * 0.18,
+                -64,
+            ),
+            (126, 146, 82),
+            (74, 90, 44),
+        ),
+        (
+            _leaf_poly(
+                width * 0.575,
+                height * 0.47,
+                height * 0.44,
+                height * 0.18,
+                64,
+            ),
+            (150, 166, 96),
+            (84, 98, 50),
+        ),
+    )
+    image = _poly_shadow(
+        image,
+        [polygon for polygon, _fill, _vein in leaves],
+        alpha=74,
+        blur=height * 0.014,
+    )
+
+    layer, paint = _rgba_layer(image)
+    for polygon, fill, vein in leaves:
+        _draw_leaf(paint, polygon, fill, vein, max(2, int(height * 0.004)))
+    image = _flatten(image, layer, blur=1)
+    return _finish(image, vignette=0.14).convert("RGB").rotate(180)
+
+
 @lru_cache(maxsize=16)
 def stock_master(motif: str) -> Image.Image:
     """Сцена типа чая в полном размере (900×675), кэшируется."""
@@ -1649,6 +1701,21 @@ def _cover(
 
 
 @lru_cache(maxsize=64)
-def stock_photo(tea_type: str | None, width: int = 640, height: int = 480) -> Image.Image:
-    """Готовая «фотография» нужного размера для типа чая (RGB)."""
-    return _cover(stock_master(motif_for_type(tea_type)), width, height)
+def stock_photo(
+    tea_type: str | None = None,
+    width: int = 640,
+    height: int = 480,
+    *,
+    unavailable: bool = False,
+) -> Image.Image:
+    """Единая «фотография» для сортов без снимка.
+
+    ``tea_type`` оставлен для совместимости с прежними вызовами: тип больше
+    не влияет на рисунок. ``unavailable=True`` отдаёт серый вариант — так
+    отсутствующий в наличии сорт визуально отличается и на сайте, и в
+    десктоп-клиентах.
+    """
+    image = _cover(simple_stock_master(), width, height)
+    if unavailable:
+        image = ImageOps.grayscale(image).convert("RGB")
+    return image

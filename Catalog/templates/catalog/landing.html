@@ -1,0 +1,39 @@
+{% extends "catalog/base.html" %}
+{% block title %}Чайная лавка — каталог чая{% endblock %}
+{% block content %}
+<div class="row align-items-center g-5 py-4 py-lg-5">
+  <div class="col-lg-7">
+    <div class="text-uppercase small fw-semibold" style="letter-spacing:.12em; color: var(--tea-accent, #5F7534);">
+      Tea Larder
+    </div>
+    <h1 class="display-5 fw-bold mt-2 mb-3" style="color: var(--tea-text, #2A3122);">
+      Каталог чая, который всегда под рукой
+    </h1>
+    <p class="lead mb-4" style="color: var(--tea-muted, #847D6B);">
+      Сортов, регионов, годов сбора и оценок — в одном месте. Войдите,
+      чтобы вести свою коллекцию, или откройте демо-витрину.
+    </p>
+    <div class="d-flex flex-wrap gap-2">
+      <a class="btn btn-success btn-lg" href="{% url 'login' %}">Войти</a>
+      <a class="btn btn-outline-success btn-lg" href="{% url 'register' %}">Создать аккаунт</a>
+      {% if demo_url %}
+        <a class="btn btn-outline-secondary btn-lg" href="{{ demo_url }}">Смотреть демо</a>
+      {% endif %}
+    </div>
+    {% if google_enabled %}
+      <a class="btn btn-link px-0 mt-3" href="{% url 'google-start' %}">Войти через Google</a>
+    {% endif %}
+  </div>
+  <div class="col-lg-5">
+    <div class="p-4 rounded-4" style="background: var(--tea-surface, #FDFAF2); border: 1px solid var(--tea-border, #E7DDC9);">
+      <h2 class="h5 mb-3">Что внутри</h2>
+      <ul class="list-unstyled mb-0" style="line-height:2;">
+        <li>101 сорт, 16 типов, 27 регионов</li>
+        <li>Фото, галерея и оценки</li>
+        <li>Фильтры и сортировка по цене, оценке, свежести</li>
+        <li>Личная коллекция и публичная ссылка для друзей</li>
+      </ul>
+    </div>
+  </div>
+</div>
+{% endblock %}

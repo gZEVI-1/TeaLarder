@@ -1,0 +1,57 @@
+{% extends "catalog/base.html" %}
+{% block title %}Двойная аутентификация · Чайная лавка{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-lg-6">
+    <div class="p-4 rounded-4" style="background: var(--tea-surface, #FDFAF2); border: 1px solid var(--tea-border, #E7DDC9);">
+      <h1 class="h3 mb-1">Двойная аутентификация</h1>
+      <p class="text-muted">TOTP-приложение: Google Authenticator, Aegis, 1Password.</p>
+
+      {% if recovery_codes %}
+        <div class="alert alert-success">
+          <strong>2FA включена.</strong> Сохраните резервные коды — каждый одноразовый.
+        </div>
+        <pre class="p-3 rounded-3" style="background:#F6F0E3;">{% for code in recovery_codes %}{{ code }}
+{% endfor %}</pre>
+        <a class="btn btn-success" href="{% url 'account' %}">Готово</a>
+      {% elif not profile.totp_enabled %}
+        <div class="mb-3">
+          <div class="form-text">Секрет для приложения:</div>
+          <code class="fs-5">{{ secret }}</code>
+          <div class="form-text mt-2">Ссылка для ручного добавления:</div>
+          <code class="small d-block text-break">{{ uri }}</code>
+        </div>
+        <form method="post" novalidate>
+          {% csrf_token %}
+          {{ confirm_form.non_field_errors }}
+          <div class="mb-2">
+            <label class="form-label" for="{{ confirm_form.code.id_for_label }}">{{ confirm_form.code.label }}</label>
+            {{ confirm_form.code }}
+            {{ confirm_form.code.errors }}
+          </div>
+          <button class="btn btn-success" type="submit">Включить</button>
+        </form>
+      {% else %}
+        <div class="alert alert-success">2FA включена. Осталось резервных кодов: {{ profile.recovery_hashes|length }}.</div>
+        <form method="post" novalidate>
+          {% csrf_token %}
+          {{ disable_form.non_field_errors }}
+          <div class="mb-2">
+            <label class="form-label" for="{{ disable_form.password.id_for_label }}">{{ disable_form.password.label }}</label>
+            {{ disable_form.password }}
+            {{ disable_form.password.errors }}
+          </div>
+          <div class="mb-2">
+            <label class="form-label" for="{{ disable_form.code.id_for_label }}">{{ disable_form.code.label }}</label>
+            {{ disable_form.code }}
+            {{ disable_form.code.errors }}
+          </div>
+          <button class="btn btn-outline-danger" type="submit" name="disable" value="1">Отключить 2FA</button>
+        </form>
+      {% endif %}
+
+      <p class="small mt-3 mb-0"><a href="{% url 'account' %}">Назад в аккаунт</a></p>
+    </div>
+  </div>
+</div>
+{% endblock %}

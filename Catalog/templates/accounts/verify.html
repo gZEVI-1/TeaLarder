@@ -1,0 +1,30 @@
+{% extends "catalog/base.html" %}
+{% block title %}Подтверждение почты · Чайная лавка{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-md-6 col-lg-4">
+    <div class="p-4 rounded-4" style="background: var(--tea-surface, #FDFAF2); border: 1px solid var(--tea-border, #E7DDC9);">
+      <h1 class="h3 mb-1">Подтверждение почты</h1>
+      <p class="text-muted mb-4">Введите шестизначный код из письма.</p>
+      <form method="post" novalidate>
+        {% csrf_token %}
+        {{ form.email }}
+        {{ form.purpose }}
+        {{ form.non_field_errors }}
+        <div class="mb-2">
+          <label class="form-label" for="{{ form.code.id_for_label }}">{{ form.code.label }}</label>
+          {{ form.code }}
+          {{ form.code.errors }}
+        </div>
+        <button class="btn btn-success w-100" type="submit">Подтвердить</button>
+      </form>
+      <form method="post" class="mt-3">
+        {% csrf_token %}
+        <input type="hidden" name="email" value="{{ email }}">
+        <input type="hidden" name="resend" value="1">
+        <button class="btn btn-link p-0 small" type="submit">Отправить код ещё раз</button>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

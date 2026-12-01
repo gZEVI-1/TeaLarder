@@ -7,9 +7,12 @@
 <nav aria-label="breadcrumb" class="mb-3">
   <ol class="breadcrumb">
     <li class="breadcrumb-item">
-      <a href="{% url 'index' %}">
+      <a href="{{ catalog_url|default:'/catalog/' }}">
         <svg class="icon icon-sm"><use href="#i-grid"/></svg>Каталог
       </a>
+    </li>
+    <li class="breadcrumb-item">
+      <a href="{{ home_url|default:'/' }}">Сорта</a>
     </li>
     <li class="breadcrumb-item active" aria-current="page">{{ tea.name }}</li>
   </ol>
@@ -17,12 +20,12 @@
 
 <div class="row g-4">
   <div class="col-md-5 col-lg-4">
-    <div class="detail-photo mb-3">
+    <div class="detail-photo mb-3{% if not tea.availability %} is-unavailable{% endif %}">
       {% if tea.photo %}
         <img src="{{ tea.photo.url }}" alt="{{ tea.name }}">
       {% else %}
-        {% stock_photo tea.tea_type as stock_src %}
-        {% stock_alt tea.tea_type as stock_alt %}
+        {% stock_photo as stock_src %}
+        {% stock_alt as stock_alt %}
         <img src="{{ stock_src }}" alt="{{ tea.name }} — {{ stock_alt|lower }}">
       {% endif %}
     </div>
@@ -33,10 +36,15 @@
       </h2>
       <div class="d-flex flex-wrap gap-2">
         {% for image in tea.images.all %}
-          <a href="{{ image.image.url }}" target="_blank" rel="noopener">
+          <a class="gallery-item{% if not tea.availability %} is-unavailable{% endif %}"
+             href="{{ image.image.url }}" target="_blank" rel="noopener">
             <img class="gallery-thumb" src="{{ image.image.url }}"
                  alt="{{ tea.name }} — фото {{ forloop.counter }}"
                  loading="lazy" width="96" height="96">
+            <span class="gallery-zoom" aria-hidden="true">
+              <img src="{{ image.image.url }}"
+                   alt="{{ tea.name }} — фото {{ forloop.counter }}">
+            </span>
           </a>
         {% endfor %}
       </div>

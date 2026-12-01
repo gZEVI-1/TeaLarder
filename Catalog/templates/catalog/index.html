@@ -4,6 +4,7 @@
 {% block title %}Каталог чая · Чайная лавка{% endblock %}
 
 {% block content %}
+<div id="catalog-view">
 <header class="catalog-head d-flex flex-wrap justify-content-between align-items-end gap-3">
   <div>
     <h1 class="catalog-title">
@@ -14,76 +15,148 @@
       <span>{{ total }} {{ total|plural:"сорт,сорта,сортов" }}</span>
       <span class="dot"></span>
       <svg class="icon icon-sm"><use href="#i-sort"/></svg>
-      <span>{{ sort_label }}{% if sort_reverse %} ▼{% else %} ▲{% endif %}</span>
+      <span>{{ sort_summary }}</span>
     </p>
+    {% if filters_summary %}
+      <p class="catalog-sub filter-summary">
+        <svg class="icon icon-sm"><use href="#i-filter"/></svg>
+        <span>{{ filters_summary }}</span>
+        <a class="filter-summary-reset" href="{{ filters_reset_url }}">сбросить</a>
+      </p>
+    {% endif %}
   </div>
 </header>
 
 <div class="catalog-layout">
-  <aside class="sort-panel" aria-label="Сортировка каталога">
-    <div class="sort-panel-head">
-      <svg class="icon"><use href="#i-sort"/></svg>
-      <span>Сортировка</span>
-      {% if sort_key != "created_at" or not sort_reverse %}
-        <a class="sort-reset" href="{% url 'index' %}">сбросить</a>
-      {% endif %}
-    </div>
+  <details class="sort-panel" open aria-label="Фильтры и сортировка каталога">
+    <summary class="sort-panel-head">
+      <svg class="icon icon-panel"><use href="#i-filter"/></svg>
+      <span>Фильтры и сортировка</span>
+      {% if panel_active_count %}<span class="panel-badge">{{ panel_active_count }}</span>{% endif %}
+      <svg class="icon panel-chevron"><use href="#i-down"/></svg>
+    </summary>
 
-    <div class="sort-list">
-      {% for option in sort_options %}
-        <a class="sort-item{% if option.active %} is-active{% endif %}"
-           href="{{ option.url }}"
-           {% if option.active %}aria-current="true"{% endif %}>
-          <svg class="icon"><use href="#i-{{ option.icon }}"/></svg>
-          <span>{{ option.label }}</span>
-          {% if option.active %}
-            <span class="sort-arrow">{% if sort_reverse %}▼{% else %}▲{% endif %}</span>
+    <div class="sort-panel-body">
+      <section class="filter-block">
+        <div class="panel-block-head">
+          <svg class="icon"><use href="#i-filter"/></svg>
+          <span>Фильтры</span>
+          {% if filters_active %}
+            <a class="panel-reset" href="{{ filters_reset_url }}">сбросить</a>
           {% endif %}
+        </div>
+
+        <a class="filter-switch{% if filters.available %} is-on{% endif %}"
+           href="{{ available_toggle_url }}"
+           role="switch"
+           aria-checked="{{ filters.available|yesno:'true,false' }}">
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+          <span class="switch-text">В наличии</span>
         </a>
-      {% endfor %}
+
+        <form class="filter-form" method="get" action="">
+          <input type="hidden" name="sort" value="{{ sort_param }}">
+          <input type="hidden" name="dir" value="{{ dir_param }}">
+          {% if filters.available %}<input type="hidden" name="available" value="1">{% endif %}
+
+          <div class="filter-selects">
+            <label class="filter-field">Тип
+              <select name="type">
+                <option value="">Все типы</option>
+                {% for option in filter_options.types %}
+                  <option value="{{ option.key }}"{% if filters.type == option.key %} selected{% endif %}>{{ option.label }} ({{ option.count }})</option>
+                {% endfor %}
+              </select>
+            </label>
+
+            <label class="filter-field">Регион
+              <select name="region">
+                <option value="">Все регионы</option>
+                {% for option in filter_options.regions %}
+                  <option value="{{ option.code }}"{% if filters.region == option.code %} selected{% endif %}>{{ option.label }}</option>
+                {% endfor %}
+              </select>
+            </label>
+
+            <label class="filter-field">Год
+              <select name="year">
+                <option value="">Все годы</option>
+                {% for year in filter_options.years %}
+                  <option value="{{ year }}"{% if filters.year == year %} selected{% endif %}>{{ year }}</option>
+                {% endfor %}
+              </select>
+            </label>
+          </div>
+
+          <noscript><button class="filter-submit" type="submit">Показать</button></noscript>
+        </form>
+      </section>
+
+      <section class="sort-block">
+        <div class="panel-block-head">
+          <svg class="icon"><use href="#i-sort"/></svg>
+          <span>Сортировка</span>
+          {% if not sort_default %}
+            <a class="panel-reset" href="{{ sort_reset_url }}">сбросить</a>
+          {% endif %}
+        </div>
+
+        <div class="sort-criteria">
+          {% for item in sort_criteria %}
+            <div class="sort-criterion">
+              <span class="sort-priority">{{ item.priority }}</span>
+              <a class="sort-toggle" href="{{ item.toggle_url }}"
+                 title="Перевернуть направление">
+                <svg class="icon"><use href="#i-{{ item.icon }}"/></svg>
+                <span>{{ item.label }}</span>
+                <span class="sort-arrow">{{ item.arrow }}</span>
+              </a>
+              <a class="sort-remove" href="{{ item.remove_url }}"
+                 aria-label="Убрать критерий «{{ item.label }}»"
+                 title="Убрать">×</a>
+            </div>
+          {% endfor %}
+        </div>
+
+        {% if sort_fields %}
+          <div class="sort-add">
+            <span class="sort-add-label">Добавить критерий</span>
+            {% for field in sort_fields %}
+              <a class="sort-add-chip" href="{{ field.url }}">+ {{ field.label }}</a>
+            {% endfor %}
+          </div>
+        {% endif %}
+
+        <p class="sort-hint">
+          Критерии применяются по порядку: 1 — главный. Пустые значения всегда внизу.
+        </p>
+
+        <div class="sort-count">
+          <span>Найдено</span>
+          <strong>{{ total }}</strong>
+        </div>
+      </section>
     </div>
-
-    <div class="sort-divider"></div>
-    <p class="sort-label">Направление</p>
-
-    <a class="dir-item{% if not sort_reverse %} is-active{% endif %}"
-       href="{{ direction_links.asc }}"
-       {% if not sort_reverse %}aria-current="true"{% endif %}>
-      <svg class="icon"><use href="#i-up"/></svg>
-      <span>По возрастанию</span>
-    </a>
-    <a class="dir-item{% if sort_reverse %} is-active{% endif %}"
-       href="{{ direction_links.desc }}"
-       {% if sort_reverse %}aria-current="true"{% endif %}>
-      <svg class="icon"><use href="#i-down"/></svg>
-      <span>По убыванию</span>
-    </a>
-
-    <p class="sort-hint">
-      Пустые значения всегда внизу. Выбранный порядок сохраняется в адресе
-      страницы — ссылкой можно поделиться.
-    </p>
-
-    <div class="sort-count">
-      <span>Всего в каталоге</span>
-      <strong>{{ total }}</strong>
-    </div>
-  </aside>
+  </details>
 
   <section class="catalog-results">
     {% if teas %}
-      <div class="row row-cols-1 row-cols-sm-2 row-cols-lg-3 row-cols-xxl-4 g-3">
+      <div class="row row-cols-2 row-cols-lg-3 row-cols-xxl-4 g-2 g-sm-3">
         {% for tea in teas %}
           <div class="col">
             <article class="tea-card">
-              <a class="card-link" href="{% url 'detail' tea.pk %}">
-                <div class="tea-card-media">
+              {% if public_profile %}
+                <a class="card-link" href="{% url 'public_detail' public_profile.public_id tea.pk %}">
+              {% else %}
+                <a class="card-link" href="{% url 'detail' tea.pk %}">
+              {% endif %}
+                <div class="tea-card-media{% if not tea.availability %} is-unavailable{% endif %}">
                   {% if tea.photo %}
                     <img src="{{ tea.photo.url }}" alt="{{ tea.name }}"
                          loading="lazy" width="400" height="300">
                   {% else %}
-                    {% stock_photo tea.tea_type as stock_src %}
-                    {% stock_alt tea.tea_type as stock_alt %}
+                    {% stock_photo as stock_src %}
+                    {% stock_alt as stock_alt %}
                     <img src="{{ stock_src }}"
                          alt="{{ tea.name }} — {{ stock_alt|lower }}"
                          loading="lazy" width="400" height="300">
@@ -129,10 +202,156 @@
     {% else %}
       <div class="empty-state">
         <svg class="icon"><use href="#i-leaf"/></svg>
-        <p class="h5 mb-1">Каталог пуст.</p>
-        <p class="mb-0">Добавьте первый сорт — он сразу появится здесь.</p>
+        <p class="h5 mb-1">Ничего не найдено.</p>
+        <p class="mb-0">Измените фильтры или сбросьте их.</p>
+        <a class="types-all-link mt-3" href="{{ filters_reset_url }}">Сбросить фильтры</a>
       </div>
     {% endif %}
   </section>
 </div>
+</div>
+
+<script>
+  // Страница остаётся серверной, но фильтры и сортировка обновляют только
+  // витрину через fetch — без полной перезагрузки. Без JS всё работает
+  // как раньше: обычными ссылками и GET-формой.
+  (() => {
+    const view = document.getElementById('catalog-view');
+    if (!view) return;
+
+    const PANEL_KEY = 'tea-catalog-panel-open';
+    let controller = null;
+
+    const setLoading = (loading) => {
+      view.classList.toggle('is-loading', loading);
+      view.setAttribute('aria-busy', loading ? 'true' : 'false');
+    };
+
+    const rememberPanel = () => {
+      const panel = view.querySelector('.sort-panel');
+      if (!panel) return;
+      try {
+        window.sessionStorage.setItem(PANEL_KEY, panel.open ? '1' : '0');
+      } catch (error) {
+        // приватный режим — просто не запоминаем
+      }
+    };
+
+    const restorePanel = () => {
+      const panel = view.querySelector('.sort-panel');
+      if (!panel) return;
+      let stored = null;
+      try {
+        stored = window.sessionStorage.getItem(PANEL_KEY);
+      } catch (error) {
+        stored = null;
+      }
+      if (stored === '1') {
+        panel.setAttribute('open', '');
+      } else if (stored === '0') {
+        panel.removeAttribute('open');
+      } else if (window.matchMedia('(max-width: 991.98px)').matches) {
+        panel.removeAttribute('open');
+      }
+      panel.addEventListener('toggle', rememberPanel);
+    };
+
+    const buildUrl = (form) => {
+      const params = new URLSearchParams();
+      new FormData(form).forEach((value, key) => {
+        if (String(value).trim() !== '') params.append(key, value);
+      });
+      const query = params.toString();
+      return query ? `${location.pathname}?${query}` : location.pathname;
+    };
+
+    const sameCatalogLink = (anchor) => {
+      const url = new URL(anchor.href, location.href);
+      if (url.origin !== location.origin) return null;
+      if (url.pathname !== location.pathname) return null;
+      if (!url.search) return null;
+      return url;
+    };
+
+    const swap = (html, url, push) => {
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const fresh = doc.getElementById('catalog-view');
+      if (!fresh) throw new Error('catalog-view не найден');
+      const openBefore = view.querySelector('.sort-panel')?.open;
+      view.innerHTML = fresh.innerHTML;
+      const panel = view.querySelector('.sort-panel');
+      if (panel && openBefore !== undefined) {
+        panel.open = openBefore;
+        panel.addEventListener('toggle', rememberPanel);
+      }
+      if (push) history.pushState({ catalog: true }, '', url);
+    };
+
+    const load = async (url, push = true) => {
+      if (controller) controller.abort();
+      const current = new AbortController();
+      controller = current;
+      setLoading(true);
+      try {
+        const response = await fetch(url, {
+          headers: { 'X-Requested-With': 'XMLHttpRequest' },
+          signal: current.signal,
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        swap(await response.text(), url, push);
+      } catch (error) {
+        if (error.name !== 'AbortError') {
+          window.location.href = url;
+          return;
+        }
+      } finally {
+        if (controller === current) setLoading(false);
+      }
+    };
+
+    // Ссылки фильтров, сортировки и сброса ведут на тот же путь с новой
+    // строкой запроса — их обновляем без перезагрузки.
+    view.addEventListener('click', (event) => {
+      const anchor = event.target.closest('a');
+      if (!anchor || event.defaultPrevented) return;
+      if (
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      if (anchor.target && anchor.target !== '_self') return;
+      if (anchor.hasAttribute('download')) return;
+      const url = sameCatalogLink(anchor);
+      if (!url) return;
+      event.preventDefault();
+      load(url.href);
+    });
+
+    // Выпадающие списки применяются на месте.
+    view.addEventListener('change', (event) => {
+      const select = event.target.closest('.filter-form select');
+      if (!select || !select.form) return;
+      load(buildUrl(select.form));
+    });
+
+    view.addEventListener('submit', (event) => {
+      const form = event.target.closest('.filter-form');
+      if (!form) return;
+      event.preventDefault();
+      load(buildUrl(form));
+    });
+
+    window.addEventListener('popstate', () => {
+      if (location.pathname === '/') load(location.href, false);
+    });
+
+    // Начальное состояние панели: до планшета свёрнута, после действия
+    // пользователя — остаётся такой, какой её оставили.
+    restorePanel();
+  })();
+</script>
 {% endblock %}

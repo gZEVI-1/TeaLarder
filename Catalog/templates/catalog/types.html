@@ -1,0 +1,50 @@
+{% extends "catalog/base.html" %}
+{% load tea_tags %}
+
+{% block title %}Каталог чая — основные сорта · Чайная лавка{% endblock %}
+
+{% block content %}
+<header class="types-head">
+  <div>
+    <h1 class="catalog-title">
+      <svg class="icon"><use href="#i-cup"/></svg>Каталог чая
+    </h1>
+    <p class="catalog-sub">
+      Основные сорта и наличие
+    </p>
+  </div>
+  <a class="types-all-link" href="{{ home_url|default:'/' }}">
+    <svg class="icon icon-sm"><use href="#i-grid"/></svg>Все сорта
+  </a>
+</header>
+
+<p class="types-summary">
+  <span><strong>{{ total }}</strong> {{ total|plural:"сорт,сорта,сортов" }} в коллекции</span>
+  <span><svg class="icon"><use href="#i-check"/></svg><strong>{{ available }}</strong> в наличии</span>
+  <span><svg class="icon"><use href="#i-close"/></svg><strong>{{ unavailable }}</strong> нет в наличии</span>
+</p>
+
+<div class="types-grid">
+  {% for group in groups %}
+    <a class="type-card" href="{{ group.url }}"
+       aria-label="{{ group.label }}: в наличии {{ group.available }}">
+      <img class="type-card-image" src="{{ group.image }}"
+           alt="{{ group.label }}" loading="lazy" width="800">
+      <span class="type-card-body">
+        <span class="type-card-title">{{ group.label }}</span>
+        <span class="type-card-available">В наличии {{ group.available }}</span>
+        <span class="type-card-foot">
+          смотреть
+          <svg class="icon"><use href="#i-up"/></svg>
+        </span>
+      </span>
+    </a>
+  {% empty %}
+    <div class="empty-state">
+      <svg class="icon"><use href="#i-leaf"/></svg>
+      <p class="h5 mb-1">Коллекция пуста.</p>
+      <p class="mb-0">Добавьте первый сорт — он появится в каталоге.</p>
+    </div>
+  {% endfor %}
+</div>
+{% endblock %}

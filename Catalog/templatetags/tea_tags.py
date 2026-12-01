@@ -1,18 +1,19 @@
-"""Шаблонные теги витрины: стоковые сцены, подписи и форматирование чисел.
+"""Шаблонные теги витрины: стоковая картинка, подписи и форматирование чисел.
 
-Сцена выбирается по типу чая той же функцией, что и в десктоп-клиентах
-(``tea_art.motif_for_type``), поэтому карточка на сайте и в приложении
-показывают один и тот же рисунок для сорта без своего фото. Цена и оценка
-форматируются ``tea_format`` — теми же функциями, что в таблице и витрине.
+Для сортов без своего фото теперь используется один и тот же простой рисунок
+(два листочка), а не сцена по типу чая. Цена и оценка форматируются
+``tea_format`` — теми же функциями, что в таблице и витрине.
 """
 
 from django import template
 from django.templatetags.static import static
 
-from tea_art import motif_for_type, motif_title
 from tea_format import format_mark, format_price
 
 register = template.Library()
+
+STOCK_IMAGE = "catalog/stock/leaves.jpg"
+STOCK_TITLE = "Два чайных листочка"
 
 
 @register.filter
@@ -28,15 +29,15 @@ def mark(value) -> str:
 
 
 @register.simple_tag
-def stock_photo(tea_type):
-    """Путь к статической «фотографии» для сорта без снимка."""
-    return static(f"catalog/stock/{motif_for_type(tea_type)}.jpg")
+def stock_photo(*_args, **_kwargs):
+    """Путь к единой статической «фотографии» для сорта без снимка."""
+    return static(STOCK_IMAGE)
 
 
 @register.simple_tag
-def stock_alt(tea_type):
-    """Подпись к стоковой сцене — для alt и подсказок."""
-    return motif_title(tea_type)
+def stock_alt(*_args, **_kwargs):
+    """Подпись к стоковой картинке — для alt и подсказок."""
+    return STOCK_TITLE
 
 
 @register.filter

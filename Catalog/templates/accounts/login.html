@@ -1,0 +1,52 @@
+{% extends "catalog/base.html" %}
+{% block title %}Вход · Чайная лавка{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-md-6 col-lg-4">
+    <div class="p-4 rounded-4" style="background: var(--tea-surface, #FDFAF2); border: 1px solid var(--tea-border, #E7DDC9);">
+      <h1 class="h3 mb-1">Вход</h1>
+      <p class="text-muted mb-4">E-mail и пароль от аккаунта Tea Larder.</p>
+
+      {% if two_factor_form %}
+        <form method="post" novalidate>
+          {% csrf_token %}
+          {{ two_factor_form.challenge }}
+          {{ two_factor_form.non_field_errors }}
+          <div class="mb-2">
+            <label class="form-label" for="{{ two_factor_form.code.id_for_label }}">{{ two_factor_form.code.label }}</label>
+            {{ two_factor_form.code }}
+            {{ two_factor_form.code.errors }}
+          </div>
+          <button class="btn btn-success w-100" type="submit">Подтвердить</button>
+        </form>
+      {% else %}
+        <form method="post" novalidate>
+          {% csrf_token %}
+          {{ form.non_field_errors }}
+          <div class="mb-2">
+            <label class="form-label" for="{{ form.email.id_for_label }}">{{ form.email.label }}</label>
+            {{ form.email }}
+            {{ form.email.errors }}
+          </div>
+          <div class="mb-2">
+            <label class="form-label" for="{{ form.password.id_for_label }}">{{ form.password.label }}</label>
+            {{ form.password }}
+            {{ form.password.errors }}
+          </div>
+          <input type="hidden" name="next" value="{{ next }}">
+          <button class="btn btn-success w-100" type="submit">Войти</button>
+        </form>
+        <div class="d-flex justify-content-between mt-3 small">
+          <a href="{% url 'register' %}">Создать аккаунт</a>
+          <a href="{% url 'account-verify' %}">Подтвердить почту</a>
+        </div>
+        {% if google_enabled %}
+          <a class="btn btn-outline-secondary w-100 mt-3" href="{% url 'google-start' %}">
+            Войти через Google
+          </a>
+        {% endif %}
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

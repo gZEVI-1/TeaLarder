@@ -1,0 +1,205 @@
+{% load static %}<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="color-scheme" content="light">
+  <title>Загрузка изображений · Чайная лавка</title>
+  <link rel="icon" type="image/png" sizes="64x64"
+        href="{% static 'catalog/brand/favicon.png' %}">
+  <style>
+    :root {
+      --bg: #f6f0e3;
+      --surface: #fdfaf2;
+      --text: #2a3122;
+      --muted: #847d6b;
+      --border: #e7ddc9;
+      --accent: #5f7534;
+      --accent-hover: #4c5f29;
+      --soft: #eff0df;
+      --danger: #a23b2a;
+      --chip: #ede6d6;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      padding: 2.5rem 1rem;
+      background:
+        radial-gradient(900px 480px at 8% -10%, #fffdf6 0%, rgba(255, 253, 246, 0) 62%),
+        radial-gradient(700px 420px at 98% 6%, #f1ecdd 0%, rgba(241, 236, 221, 0) 58%),
+        var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+      font-size: 15px;
+      line-height: 1.5;
+    }
+    .shell { max-width: 620px; margin: 0 auto; }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: .7rem;
+      margin-bottom: 1.25rem;
+    }
+    .brand img {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: #f7f2e6;
+      border: 1px solid #e6dcc7;
+    }
+    .brand strong { display: block; font-size: 1.02rem; letter-spacing: .01em; }
+    .brand span { display: block; color: var(--muted); font-size: .68rem; letter-spacing: .1em; text-transform: uppercase; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 1rem;
+      box-shadow: 0 .6rem 1.6rem rgba(42, 49, 34, .07);
+      padding: 1.3rem 1.35rem 1.4rem;
+    }
+    h1 { margin: 0 0 .35rem; font-size: 1.35rem; letter-spacing: -.01em; }
+    .lead { margin: 0 0 1.15rem; color: var(--muted); font-size: .88rem; }
+    .field { margin-bottom: 1rem; }
+    .field label { display: block; font-size: .72rem; letter-spacing: .09em; text-transform: uppercase; font-weight: 700; color: var(--muted); margin-bottom: .35rem; }
+    .field input[type="number"],
+    .field input[type="file"] {
+      width: 100%;
+      padding: .55rem .65rem;
+      border: 1px solid var(--border);
+      border-radius: .6rem;
+      background: var(--bg);
+      color: var(--text);
+      font: inherit;
+      font-size: .9rem;
+    }
+    .field input[type="file"] { padding: .45rem .5rem; background: var(--surface); }
+    .field input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .hint { margin: .4rem 0 0; color: var(--muted); font-size: .76rem; }
+    .errors { margin: .35rem 0 0; padding: .45rem .6rem; border-radius: .55rem; background: #f8e7e2; color: var(--danger); font-size: .8rem; }
+    .errors ul { margin: 0; padding-left: 1.1rem; }
+    button {
+      margin-top: .35rem;
+      width: 100%;
+      padding: .66rem 1rem;
+      border: 1px solid var(--accent);
+      border-radius: .6rem;
+      background: var(--accent);
+      color: #fff;
+      font: inherit;
+      font-size: .92rem;
+      font-weight: 650;
+      cursor: pointer;
+    }
+    button:hover { background: var(--accent-hover); }
+    .result {
+      margin-top: 1.15rem;
+      padding: .85rem .95rem;
+      border: 1px solid #d9ddc2;
+      border-radius: .8rem;
+      background: var(--soft);
+      font-size: .86rem;
+    }
+    .result p { margin: 0 0 .35rem; }
+    .result p:last-child { margin-bottom: 0; }
+    .result strong { color: var(--accent-hover); }
+    .skipped { color: var(--danger); }
+    .current {
+      display: flex;
+      align-items: center;
+      gap: .8rem;
+      margin-top: 1rem;
+      padding-top: .9rem;
+      border-top: 1px dashed var(--border);
+      color: var(--muted);
+      font-size: .8rem;
+    }
+    .current img {
+      width: 76px;
+      height: 57px;
+      object-fit: cover;
+      border-radius: .55rem;
+      border: 1px solid var(--border);
+      background: #e9e2d1;
+    }
+    .note { margin-top: 1rem; color: var(--muted); font-size: .74rem; text-align: center; }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <div class="brand">
+      <img src="{% static 'catalog/brand/logo.png' %}" alt="" aria-hidden="true">
+      <div>
+        <strong>Чайная лавка</strong>
+        <span>служебная загрузка</span>
+      </div>
+    </div>
+
+    <section class="card">
+      <h1>Загрузка изображений</h1>
+      <p class="lead">
+        Введите ID сорта, при необходимости замените обложку и добавьте
+        фотографии в галерею страницы чая. Страница не добавлена в меню сайта.
+      </p>
+
+      <form method="post" enctype="multipart/form-data" action="">
+        {% csrf_token %}
+        {{ form.non_field_errors }}
+
+        <div class="field">
+          <label for="{{ form.tea_id.id_for_label }}">ID чая</label>
+          {{ form.tea_id }}
+          {% if form.tea_id.errors %}<div class="errors">{{ form.tea_id.errors }}</div>{% endif %}
+          <p class="hint">Только цифры. ID виден в адресе карточки: /tea/&lt;id&gt;/.</p>
+        </div>
+
+        <div class="field">
+          <label for="{{ form.photo.id_for_label }}">Обложка</label>
+          {{ form.photo }}
+          {% if form.photo.errors %}<div class="errors">{{ form.photo.errors }}</div>{% endif %}
+          <p class="hint">Одно изображение. Если не выбирать — текущая обложка останется.</p>
+        </div>
+
+        <div class="field">
+          <label for="id_images">Фотографии для страницы чая</label>
+          <input id="id_images" type="file" name="images" accept="image/*" multiple>
+          <p class="hint">Можно выбрать сразу несколько файлов — они добавятся в галерею.</p>
+        </div>
+
+        <button type="submit">Загрузить</button>
+      </form>
+
+      {% if result %}
+        <div class="result">
+          {% if tea %}
+            <p>Сорт: <strong>{{ tea.name }}</strong> (ID {{ tea.id }}).</p>
+          {% endif %}
+          {% if result.cover %}<p>Обложка обновлена.</p>{% endif %}
+          <p>Добавлено в галерею: <strong>{{ result.created }}</strong>.</p>
+          {% if not result.cover and not result.created %}
+            <p>Файлы не выбраны — ничего не изменилось.</p>
+          {% endif %}
+          {% if result.skipped %}
+            <p class="skipped">
+              Пропущены (не изображения): {{ result.skipped|join:", " }}.
+            </p>
+          {% endif %}
+        </div>
+      {% endif %}
+
+      {% if tea %}
+        <div class="current">
+          {% if tea.photo %}
+            <img src="{{ tea.photo.url }}" alt="Текущая обложка {{ tea.name }}">
+          {% endif %}
+          <span>
+            Сейчас в галерее: {{ gallery_count }}.
+          </span>
+        </div>
+      {% endif %}
+    </section>
+
+    <p class="note">Служебная страница. В основное меню сайта не добавлена.</p>
+  </main>
+</body>
+</html>
