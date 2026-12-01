@@ -5,14 +5,16 @@
 #   python3 -m venv .venv
 #   .venv/bin/pip install -r requirements.txt
 #
-# Клиентские пакеты (customtkinter, requests) и парсеры (openpyxl) на сервер
-# не нужны: они остаются на рабочих местах.
+# Клиентские пакеты (customtkinter) и парсеры (openpyxl) на сервер
+# не нужны: они остаются на рабочих местах. requests нужен серверу для
+# обмена кода Google OAuth (этап 7).
 
 Django==6.1
 djangorestframework==3.18.0
 django-cors-headers==4.9.0
 Pillow==12.3.0
 python-dotenv==1.2.3
+requests==2.34.2
 
 # WSGI-сервер для продакшена (только Linux/macOS).
 gunicorn==27.0.1

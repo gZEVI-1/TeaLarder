@@ -394,6 +394,61 @@ desktop_table.py
 Если обновить только `desktop_*.py`, приложение упадёт с
 `ModuleNotFoundError: No module named 'tea_art'` (или `tea_brand`/`tea_format`).
 
+## 2.9.1 Этап 7: аккаунты, режимы и публичная витрина
+
+Дополнительно к предыдущим шагам копируются:
+
+```text
+tea_client.py                                  общий клиент режимов и аккаунта
+Catalog/auth.py auth_api.py auth_urls.py       API аутентификации и токены
+Catalog/auth_pages.py auth_forms.py            веб-вход, кабинет, 2FA
+Catalog/demo_anonymize.py                      обезличивание демо
+Catalog/management/commands/                   claim_catalog, make_demo
+Catalog/migrations/0013_*.py 0014_*.py         профили, владелец, коды, токены
+Catalog/templates/accounts/*.html              вход, регистрация, кабинет, 2FA
+Catalog/templates/catalog/landing.html         лендинг облачного режима
+Catalog/models.py admin.py serializers.py views.py
+tea_larder/settings.py urls.py
+desktop_showcase.py desktop_table.py
+```
+
+Порядок:
+
+```bash
+cd /home/gzevi/tealarder
+.venv/bin/python manage.py check
+.venv/bin/python manage.py migrate
+# один раз: привязать существующие 101 сорт к владельцу
+.venv/bin/python manage.py claim_catalog --email sergorbachev27@gmail.com --no-input
+# по желанию: демо-аккаунт с обезличенными магазинами
+.venv/bin/python manage.py make_demo --from sergorbachev27@gmail.com
+.venv/bin/python manage.py collectstatic --noinput
+sudo systemctl restart tealarder
+```
+
+В серверном `.env`:
+
+```dotenv
+DEPLOYMENT_MODE=cloud          # local / self_hosted / cloud
+SITE_URL=https://tea-larder.duckdns.org
+REGISTRATION_OPEN=True
+DEFAULT_FROM_EMAIL=Tea Larder <no-reply@tea-larder.duckdns.org>
+EMAIL_HOST=...                 # без него письма идут в консоль gunicorn
+EMAIL_HOST_USER=...
+EMAIL_HOST_PASSWORD=...
+GOOGLE_CLIENT_ID=...           # без ключей кнопка Google скрыта
+GOOGLE_CLIENT_SECRET=...
+```
+
+После `DEPLOYMENT_MODE=cloud` главная `/` показывает лендинг, а каталог
+открывается только после входа; публичные страницы — `/u/<public_id>/…`.
+Проверка:
+
+```bash
+curl -I https://tea-larder.duckdns.org/
+curl -I https://tea-larder.duckdns.org/u/<public_id>/
+```
+
 ## 2.10 Откат
 
 Бэкап перед выкладкой (30 секунд):
