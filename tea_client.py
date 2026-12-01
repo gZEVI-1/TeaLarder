@@ -9,14 +9,16 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import subprocess
 import sys
 import threading
 import uuid
 import webbrowser
 from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import parse_qs, urljoin, urlparse
 
 import customtkinter as ctk
 import requests
@@ -438,6 +440,11 @@ class AuthWindow(ctk.CTkToplevel):
         self.result: dict | None = None
         self.register_mode = False
         self.challenge: str | None = None
+        self.google_enabled = False
+        try:
+            self.google_enabled = bool(client.meta().get("google_enabled"))
+        except AuthError:
+            pass
 
         self.title("Tea Larder — вход")
         self.geometry("440x600")
@@ -530,6 +537,20 @@ class AuthWindow(ctk.CTkToplevel):
         )
         self.switch_button.pack(fill="x")
 
+        if self.google_enabled:
+            ctk.CTkButton(
+                body,
+                text="Войти через Google",
+                command=self._google,
+                height=34,
+                fg_color="transparent",
+                hover_color=COLOR_SOFT,
+                border_width=1,
+                border_color=COLOR_BORDER,
+                text_color=COLOR_TEXT,
+                font=(FONT, 10),
+            ).pack(fill="x", pady=(8, 0))
+
         if allow_skip:
             ctk.CTkButton(
                 self,
@@ -575,6 +596,13 @@ class AuthWindow(ctk.CTkToplevel):
         self.error_label.configure(text="")
         self._set_register(not self.register_mode)
 
+    def _google(self):
+        dialog = GoogleLoginWindow(self, self.client)
+        result = dialog.show()
+        if result and result.get("token"):
+            self.result = result
+            self.destroy()
+
     def _show_code(self):
         self.code_label.pack(anchor="w", before=self.error_label)
         self.code_entry.pack(
@@ -619,6 +647,108 @@ class AuthWindow(ctk.CTkToplevel):
 
     def _skip(self):
         self.result = None
+        self.destroy()
+
+    def show(self) -> dict | None:
+        self.wait_window(self)
+        return self.result
+
+
+# ---------------------------------------------------------------------------
+# Google OAuth для десктопа: браузер возвращает токен на loopback
+# ---------------------------------------------------------------------------
+
+
+class _GoogleCallbackHandler(BaseHTTPRequestHandler):
+    def do_GET(self):  # noqa: N802 — API BaseHTTPRequestHandler
+        token = parse_qs(urlparse(self.path).query).get("token", [None])[0]
+        self.server.token_queue.put(token)
+        body = (
+            "<!doctype html><meta charset='utf-8'>"
+            "<h2>Tea Larder</h2><p>Вход через Google завершён. "
+            "Вернитесь в приложение.</p>"
+        ).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format, *args):  # noqa: A002
+        return
+
+
+class GoogleLoginWindow(ctk.CTkToplevel):
+    def __init__(self, master, client: AuthClient):
+        super().__init__(master)
+        self.client = client
+        self.result: dict | None = None
+        self._server = None
+        self._queue: queue.Queue = queue.Queue()
+        self.title("Tea Larder — Google")
+        self.geometry("420x220")
+        self.resizable(False, False)
+        self.configure(fg_color=COLOR_BG)
+
+        ctk.CTkLabel(
+            self,
+            text="Вход через Google",
+            font=(FONT, 17, "bold"),
+            text_color=COLOR_TEXT,
+        ).pack(anchor="w", padx=24, pady=(22, 4))
+        self.status = ctk.CTkLabel(
+            self,
+            text="Открываем браузер… Завершите вход и вернитесь сюда.",
+            font=(FONT, 10),
+            text_color=COLOR_MUTED,
+            wraplength=370,
+            justify="left",
+        )
+        self.status.pack(anchor="w", padx=24, pady=(0, 12))
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _GoogleCallbackHandler)
+        server.daemon_threads = True
+        server.token_queue = self._queue
+        self._server = server
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        port = server.server_address[1]
+        webbrowser.open(
+            f"{client.base_url}/accounts/google/?desktop_port={port}"
+        )
+        self.after(250, self._poll)
+
+        self.transient(master)
+        self.grab_set()
+        self.protocol("WM_DELETE_WINDOW", self._close)
+
+    def _poll(self):
+        try:
+            token = self._queue.get_nowait()
+        except queue.Empty:
+            self.after(250, self._poll)
+            return
+        if not token:
+            self.status.configure(
+                text="Google не вернул токен. Попробуйте ещё раз.",
+                text_color=COLOR_DANGER,
+            )
+            return
+        try:
+            user = self.client.me(token)
+        except AuthError as exc:
+            self.status.configure(text=str(exc), text_color=COLOR_DANGER)
+            return
+        self.result = {"token": token, "user": user}
+        self._close()
+
+    def _close(self):
+        if self._server is not None:
+            try:
+                self._server.shutdown()
+                self._server.server_close()
+            except OSError:
+                pass
+            self._server = None
         self.destroy()
 
     def show(self) -> dict | None:

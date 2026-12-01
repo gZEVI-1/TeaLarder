@@ -427,6 +427,15 @@ class GoogleStartView(APIView):
                 "format": request.GET.get("format") or "",
             }
         )
+        desktop_port = request.GET.get("desktop_port", "")
+        if desktop_port.isdigit() and 1024 <= int(desktop_port) <= 65535:
+            state = sign_payload(
+                {
+                    "next": "/",
+                    "format": "json",
+                    "desktop_port": int(desktop_port),
+                }
+            )
         params = {
             "client_id": settings.GOOGLE_CLIENT_ID,
             "redirect_uri": settings.GOOGLE_REDIRECT_URI,
@@ -504,6 +513,14 @@ class GoogleCallbackView(APIView):
             profile.save(update_fields=["email_verified_at", "updated_at"])
 
         django_login(request, user, backend="Catalog.auth.EmailBackend")
+        desktop_port = state.get("desktop_port")
+        if isinstance(desktop_port, int):
+            from urllib.parse import quote
+
+            token = issue_token(user, name="desktop-google")
+            return HttpResponseRedirect(
+                f"http://127.0.0.1:{desktop_port}/?token={quote(token)}"
+            )
         if state.get("format") == "json":
             return Response(
                 {"token": issue_token(user), "user": user_payload(user)}

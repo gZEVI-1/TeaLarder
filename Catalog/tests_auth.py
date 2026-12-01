@@ -367,6 +367,45 @@ class AuthApiTests(APITestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("detail", response.data)
 
+    @override_settings(
+        GOOGLE_CLIENT_ID="test-client",
+        GOOGLE_CLIENT_SECRET="test-secret",
+        GOOGLE_REDIRECT_URI="http://testserver/accounts/google/callback/",
+    )
+    def test_google_desktop_callback_returns_loopback_token(self):
+        start = self.client.get(
+            "/api/auth/google/?format=json&desktop_port=49152"
+        )
+        self.assertEqual(start.status_code, 200)
+        state = parse_qs(urlparse(start.data["url"]).query)["state"][0]
+
+        token_response = Mock()
+        token_response.raise_for_status = Mock()
+        token_response.json = Mock(return_value={"access_token": "access"})
+        info_response = Mock()
+        info_response.raise_for_status = Mock()
+        info_response.json = Mock(
+            return_value={
+                "email": "desktop-google@example.com",
+                "email_verified": True,
+            }
+        )
+
+        with patch(
+            "Catalog.auth_api.requests.post", return_value=token_response
+        ), patch("Catalog.auth_api.requests.get", return_value=info_response):
+            callback = self.client.get(
+                "/api/auth/google/callback/",
+                {"code": "abc", "state": state},
+            )
+
+        self.assertEqual(callback.status_code, 302)
+        self.assertTrue(
+            callback["Location"].startswith(
+                "http://127.0.0.1:49152/?token=tl_"
+            )
+        )
+
     def test_invalid_token_is_rejected(self):
         self.client.credentials(HTTP_AUTHORIZATION="Token tl_invalid")
         self.assertEqual(self.client.get("/api/auth/me/").status_code, 401)
