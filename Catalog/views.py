@@ -508,6 +508,13 @@ def _visible_teas(user):
     инсталляции — иначе первый запуск без аккаунта не покажет каталог.
     """
     queryset = Tea.objects.all()
+    if settings.DEPLOYMENT_MODE == "cloud":
+        # В облаке даже superuser в клиентском API видит только свой каталог:
+        # иначе владелец получал бы demo-аккаунт в своей витрине. Полный
+        # доступ остаётся в Django Admin.
+        if not user.is_authenticated:
+            return queryset.none()
+        return queryset.filter(owner=user)
     if user.is_superuser:
         return queryset
     if settings.DEPLOYMENT_MODE == "local":
@@ -515,9 +522,7 @@ def _visible_teas(user):
         # для переноса данных, а не для разделения.
         return queryset
     if not user.is_authenticated:
-        return queryset.none() if settings.DEPLOYMENT_MODE == "cloud" else queryset
-    if settings.DEPLOYMENT_MODE == "cloud":
-        return queryset.filter(owner=user)
+        return queryset
     return queryset.filter(Q(owner=user) | Q(owner__isnull=True))
 
 

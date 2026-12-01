@@ -21,7 +21,10 @@ from urllib.parse import urljoin
 import customtkinter as ctk
 import requests
 import tkinter as tk
+from dotenv import load_dotenv
 from tkinter import messagebox
+
+load_dotenv(Path(__file__).resolve().parent / ".env")
 
 MODE_LOCAL = "local"
 MODE_SELF_HOSTED = "self_hosted"
