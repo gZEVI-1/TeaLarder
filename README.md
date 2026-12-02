@@ -60,6 +60,7 @@
 - `tealarder-1.0.0-server.zip` — сервер Django для установки без desktop.
 - `tealarder-desktop-1.0.0.zip` — оба desktop-клиента и общие модули.
 - `Dockerfile` и `docker-compose.yml` — серверный образ с томом `/data`.
+- `tealarder-1.0.0-docker.tar` — готовый образ `tealarder:1.0.0` (`docker load`).
 
 Сборка:
 
