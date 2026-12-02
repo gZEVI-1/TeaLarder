@@ -27,7 +27,7 @@ import requests
 import tkinter as tk
 from dotenv import load_dotenv
 from PIL import Image
-from tkinter import messagebox
+from tkinter import messagebox, simpledialog
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
@@ -1462,6 +1462,44 @@ def _login_from_menu(app, config: dict) -> None:
     _restart(app)
 
 
+def _login_online(app, config: dict) -> None:
+    """Войти в облако/свой сервер из локального режима и переключиться туда."""
+    target = simpledialog.askstring(
+        "Онлайн-аккаунт",
+        "Адрес сервера (облако или свой сервер):",
+        initialvalue=CLOUD_URL,
+        parent=app,
+    )
+    if not target:
+        return
+    target = target.strip().rstrip("/")
+    if not target.startswith(("http://", "https://")):
+        messagebox.showerror(
+            "Tea Larder",
+            "Адрес должен начинаться с http:// или https://",
+            parent=app,
+        )
+        return
+
+    client = AuthClient(target)
+    dialog = AuthWindow(app, client, allow_skip=False, mode=MODE_CLOUD)
+    result = dialog.show()
+    if not result or not result.get("token"):
+        return
+
+    save_token(target, result["token"])
+    mode = MODE_CLOUD if target == CLOUD_URL else MODE_SELF_HOSTED
+    config.update(
+        {
+            "mode": mode,
+            "base_url": target,
+            "email": (result.get("user") or {}).get("email"),
+        }
+    )
+    save_config(config)
+    _restart(app)
+
+
 def _toggle_showcase(app, config: dict, user: dict) -> None:
     base_url = base_url_for(config)
     token = load_token(base_url)
@@ -1522,11 +1560,15 @@ def show_account_menu(app, button, config: dict, user: dict | None) -> None:
         )
     else:
         menu.add_command(
-            label="Войти или создать аккаунт",
+            label="Войти локально или создать аккаунт",
             command=lambda: _login_from_menu(app, config),
         )
     menu.add_separator()
     if config.get("mode") == MODE_LOCAL:
+        menu.add_command(
+            label="Войти в онлайн-аккаунт…",
+            command=lambda: _login_online(app, config),
+        )
         menu.add_command(
             label="Перенести данные на сервер…",
             command=lambda: TransferWindow(app, config),
