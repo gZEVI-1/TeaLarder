@@ -7,6 +7,7 @@ from django.contrib.auth import (
     get_user_model,
     login as django_login,
     logout as django_logout,
+    update_session_auth_hash,
 )
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect, render
@@ -35,6 +36,7 @@ from .auth_forms import (
     AccountForm,
     EmailTwoFactorForm,
     LoginForm,
+    PasswordForm,
     RegisterForm,
     TwoFactorConfirmForm,
     TwoFactorDisableForm,
@@ -286,6 +288,29 @@ def account_view(request):
             "profile": profile,
             "form": form,
             "public_link": link,
+        },
+    )
+
+
+@login_required
+def password_view(request):
+    form = PasswordForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        current = form.cleaned_data.get("current_password") or ""
+        if request.user.has_usable_password() and not request.user.check_password(current):
+            form.add_error("current_password", "Неверный текущий пароль.")
+        else:
+            request.user.set_password(form.cleaned_data["new_password1"])
+            request.user.save(update_fields=["password"])
+            update_session_auth_hash(request, request.user)
+            messages.success(request, "Пароль сохранён.")
+            return redirect("account")
+    return render(
+        request,
+        "accounts/password.html",
+        {
+            "form": form,
+            "has_password": request.user.has_usable_password(),
         },
     )
 

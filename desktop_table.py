@@ -29,16 +29,18 @@ import math
 import mimetypes
 import os
 import queue
+import subprocess
+import sys
 import threading
 import tkinter as tk
 import webbrowser
+from tkinter import filedialog, messagebox, ttk
 from collections import Counter, OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from tkinter import filedialog, ttk
 from urllib.parse import unquote, urlparse
 
 import customtkinter as ctk
@@ -62,7 +64,7 @@ from desktop_showcase import (
     rounded_mask,
 )
 from tea_art import stock_photo
-from tea_brand import BRAND_NAME, logo_image
+from tea_brand import BRAND_NAME, BOOSTY_URL, GITHUB_URL, logo_image
 from tea_format import format_mark, format_price
 
 APP_TITLE = f"{BRAND_NAME} · администрирование"
@@ -689,7 +691,16 @@ class TeaTableApp(ctk.CTk):
             self._open_account_menu,
             width=140,
         )
-        self.account_button.grid(row=0, column=7, padx=(0, 20), pady=14)
+        self.account_button.grid(row=0, column=7, padx=(0, 8), pady=14)
+
+        self.nav_button = self._header_button(
+            header,
+            "Витрина",
+            self._open_showcase,
+            width=100,
+            icon="grid",
+        )
+        self.nav_button.grid(row=0, column=8, padx=(0, 20), pady=14)
 
         self.create_button.configure(
             state="disabled" if self._read_only else "normal"
@@ -733,14 +744,7 @@ class TeaTableApp(ctk.CTk):
         )
 
     def _account_label(self) -> str:
-        if not self.account:
-            return "Войти"
-        value = (
-            self.account.get("display_name")
-            or self.account.get("email")
-            or "Аккаунт"
-        )
-        return value if len(value) <= 14 else value[:13] + "…"
+        return "Настройки"
 
     def _open_account_menu(self) -> None:
         from tea_client import show_account_menu
@@ -748,6 +752,22 @@ class TeaTableApp(ctk.CTk):
         show_account_menu(
             self, self.account_button, self.client_config, self.account
         )
+
+    def _open_showcase(self) -> None:
+        if getattr(sys, "frozen", False):
+            messagebox.showinfo(
+                "Tea Larder",
+                "Переключение доступно в сборке с двумя клиентами.",
+                parent=self,
+            )
+            return
+        script = Path(__file__).with_name("desktop_showcase.py")
+        try:
+            subprocess.Popen([sys.executable, str(script)], cwd=str(script.parent))
+        except OSError as exc:
+            messagebox.showerror("Tea Larder", str(exc), parent=self)
+            return
+        self.on_close()
 
     def _build_controls(self) -> None:
         controls = ctk.CTkFrame(self, fg_color="transparent")
@@ -1169,6 +1189,23 @@ class TeaTableApp(ctk.CTk):
         self.page_label.grid(row=0, column=2, padx=2)
         self.next_button = self._pager_button(pager, "›", self._on_next, 3)
         self.last_button = self._pager_button(pager, "»", self._on_last, 4)
+
+        links = ctk.CTkFrame(footer, fg_color="transparent")
+        links.grid(row=1, column=0, columnspan=4, sticky="w", pady=(2, 0))
+        for index, (text, url) in enumerate(
+            (("GitHub", GITHUB_URL), ("Boosty", BOOSTY_URL))
+        ):
+            label = ctk.CTkLabel(
+                links,
+                text=text,
+                font=(FONT, 9),
+                text_color=COLOR_MUTED,
+                cursor="hand2",
+            )
+            label.grid(row=0, column=index, padx=(0, 12))
+            label.bind(
+                "<Button-1>", lambda _event, link=url: webbrowser.open(link)
+            )
 
     def _pager_button(self, parent, text: str, command, column: int):
         button = ctk.CTkButton(

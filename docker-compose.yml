@@ -1,0 +1,18 @@
+services:
+  tealarder:
+    build: .
+    image: tealarder:1.0.0
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      DEBUG: "False"
+      TEA_DB_PATH: /data/db.sqlite3
+      TEA_MEDIA_ROOT: /data/media
+    volumes:
+      - tealarder_data:/data
+
+volumes:
+  tealarder_data:

@@ -154,3 +154,32 @@ class TwoFactorDisableForm(forms.Form):
         max_length=16,
         widget=forms.TextInput(attrs={"class": "form-control"}),
     )
+
+
+class PasswordForm(forms.Form):
+    current_password = forms.CharField(
+        label="Текущий пароль",
+        required=False,
+        widget=forms.PasswordInput(attrs={"class": "form-control"}),
+    )
+    new_password1 = forms.CharField(
+        label="Новый пароль",
+        widget=forms.PasswordInput(attrs={"class": "form-control"}),
+    )
+    new_password2 = forms.CharField(
+        label="Повторите новый пароль",
+        widget=forms.PasswordInput(attrs={"class": "form-control"}),
+    )
+
+    def clean(self):
+        cleaned = super().clean()
+        first = cleaned.get("new_password1")
+        second = cleaned.get("new_password2")
+        if first and second and first != second:
+            self.add_error("new_password2", "Пароли не совпадают.")
+        if first and not self.errors:
+            try:
+                validate_password(first)
+            except ValidationError as exc:
+                self.add_error("new_password1", exc)
+        return cleaned

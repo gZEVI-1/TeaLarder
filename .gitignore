@@ -203,5 +203,6 @@ tester.py
 /staticfiles/
 # Собранные релизы — генерируются при деплое
 /Releases
+/releases
 # описание деплоя
 /deploy

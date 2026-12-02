@@ -1,0 +1,13 @@
+.git
+.venv
+__pycache__
+*.pyc
+.env
+db.sqlite3
+media
+state
+staticfiles
+Releases
+releases
+docs/new
+*.md.mojibake

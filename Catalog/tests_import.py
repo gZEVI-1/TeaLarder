@@ -104,3 +104,45 @@ class ImportApiTests(APITestCase):
         self.client.force_authenticate(demo)
         response = self.client.post("/api/import/teas/", self.payload, format="json")
         self.assertEqual(response.status_code, 403)
+
+
+@override_settings(STORAGES=IN_MEMORY_STORAGES)
+class LocalImportTests(APITestCase):
+    payload = {
+        "source_key": str(uuid.uuid4()),
+        "name": "Из облака",
+        "place_of_purchase": "Магазин",
+        "description": "Описание",
+        "tea_type": "green",
+        "availability": "true",
+        "price": "10.00",
+        "mark": "8.0",
+        "year_of_harvest": "2024",
+        "place_of_harvest": "Fujian",
+    }
+
+    @override_settings(DEPLOYMENT_MODE="local")
+    def test_local_import_creates_unowned_tea_with_photo(self):
+        data = dict(self.payload)
+        data["photo"] = png_upload("cover.png")
+        response = self.client.post(
+            "/api/import/local/teas/", data, format="multipart"
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        tea = Tea.objects.get(pk=response.data["id"])
+        self.assertIsNone(tea.owner)
+        self.assertTrue(tea.photo)
+
+        again = self.client.post(
+            "/api/import/local/teas/", self.payload, format="multipart"
+        )
+        self.assertEqual(again.status_code, 200)
+        self.assertFalse(again.data["created"])
+        self.assertEqual(Tea.objects.count(), 1)
+
+    @override_settings(DEPLOYMENT_MODE="cloud")
+    def test_local_import_is_forbidden_in_cloud(self):
+        response = self.client.post(
+            "/api/import/local/teas/", self.payload, format="multipart"
+        )
+        self.assertEqual(response.status_code, 403)

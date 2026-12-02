@@ -15,6 +15,7 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 import uuid
 import webbrowser
 from dataclasses import dataclass
@@ -41,21 +42,20 @@ CLOUD_URL = os.getenv("TEA_CLOUD_URL", "https://tea-larder.duckdns.org").rstrip(
 MODES = (
     (
         MODE_LOCAL,
-        "Только локально",
-        "Сервер и база на этом компьютере. Без сайта, публичных ссылок "
-        "и синхронизации. Аккаунт необязателен.",
+        "Локально",
+        "База на этом компьютере. Без веб-витрины и синхронизации. "
+        "Без аккаунта.",
     ),
     (
         MODE_SELF_HOSTED,
-        "Свой сервер",
-        "Django развёрнут на вашем сервере. Все функции, аккаунт владельца "
-        "рекомендуется. Публичная витрина — по желанию.",
+        "На своём сервере",
+        "Django развёрнут на вашем сервере. Доступны все функции.",
     ),
     (
         MODE_CLOUD,
-        "Облако",
-        "Общий сервер с аккаунтами и разделением данных. Нужен вход; "
-        "витрина открывается по ссылке.",
+        "Онлайн",
+        "Данные об аккаунте и базе хранятся на сервере. Нужен вход. "
+        "Данные будут недоступны без интернета.",
     ),
 )
 
@@ -106,6 +106,78 @@ def base_url_for(config: dict) -> str:
     if mode == MODE_SELF_HOSTED:
         return (config.get("base_url") or LOCAL_URL).rstrip("/")
     return CLOUD_URL
+
+
+# ---------------------------------------------------------------------------
+# Локальный сервер: в локальном режиме поднимаем manage.py runserver сами
+# ---------------------------------------------------------------------------
+
+_LOCAL_PROCESS: subprocess.Popen | None = None
+
+
+def _local_alive(timeout: float = 1.0) -> bool:
+    try:
+        response = requests.get(
+            f"{LOCAL_URL}/api/meta/", timeout=timeout, verify=False
+        )
+        return response.status_code == 200
+    except requests.RequestException:
+        return False
+
+
+def ensure_local_server(timeout: float = 25.0) -> bool:
+    """Запускает runserver, если порт 8000 ещё не отвечает."""
+    global _LOCAL_PROCESS
+    if _local_alive():
+        return True
+    if getattr(sys, "frozen", False):
+        return False
+    root = Path(__file__).resolve().parent
+    manage = root / "manage.py"
+    if not manage.exists():
+        return False
+    flags = 0
+    if os.name == "nt":
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        _LOCAL_PROCESS = subprocess.Popen(
+            [
+                sys.executable,
+                str(manage),
+                "runserver",
+                "127.0.0.1:8000",
+                "--noreload",
+            ],
+            cwd=str(root),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=flags,
+        )
+    except OSError:
+        return False
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if _local_alive(0.8):
+            return True
+        if _LOCAL_PROCESS.poll() is not None:
+            return False
+        time.sleep(0.25)
+    return False
+
+
+def stop_local_server() -> None:
+    global _LOCAL_PROCESS
+    if _LOCAL_PROCESS is not None and _LOCAL_PROCESS.poll() is None:
+        try:
+            _LOCAL_PROCESS.terminate()
+            _LOCAL_PROCESS.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                _LOCAL_PROCESS.kill()
+            except OSError:
+                pass
+    _LOCAL_PROCESS = None
+
 
 
 def _keyring_account(base_url: str) -> str:
@@ -268,6 +340,19 @@ class AuthClient:
 
     def setup_2fa(self, token: str) -> dict:
         return self._request("POST", "/api/auth/2fa/setup/", token=token)
+
+    def set_password(
+        self, token: str, new_password: str, current_password: str = ""
+    ) -> dict:
+        return self._request(
+            "POST",
+            "/api/auth/password/set/",
+            token=token,
+            json={
+                "new_password": new_password,
+                "current_password": current_password,
+            },
+        )
 
     def send_email_code(self, email: str, purpose: str = "verify") -> dict:
         return self._request(
@@ -1083,6 +1168,86 @@ class TwoFactorSetupWindow(ctk.CTkToplevel):
         ).pack(anchor="w", padx=24, pady=(0, 12))
 
 
+class PasswordSetWindow(ctk.CTkToplevel):
+    def __init__(self, master, client: AuthClient, token: str, has_password: bool):
+        super().__init__(master)
+        self.client = client
+        self.token = token
+        self.has_password = has_password
+        self.title("Tea Larder — пароль")
+        self.geometry("420x400")
+        self.resizable(False, False)
+        self.configure(fg_color=COLOR_BG)
+
+        ctk.CTkLabel(
+            self, text="Пароль для входа", font=(FONT, 17, "bold"),
+            text_color=COLOR_TEXT,
+        ).pack(anchor="w", padx=24, pady=(22, 4))
+        ctk.CTkLabel(
+            self,
+            text=(
+                "Смена пароля для входа по e-mail."
+                if has_password
+                else "Вы вошли через Google. Задайте пароль, чтобы входить "
+                "по e-mail."
+            ),
+            font=(FONT, 10),
+            text_color=COLOR_MUTED,
+            wraplength=370,
+            justify="left",
+        ).pack(anchor="w", padx=24, pady=(0, 12))
+
+        body = ctk.CTkFrame(self, fg_color="transparent")
+        body.pack(fill="both", expand=True, padx=24)
+
+        def entry(label, show="•"):
+            ctk.CTkLabel(
+                body, text=label, font=(FONT, 10, "bold"),
+                text_color=COLOR_TEXT,
+            ).pack(anchor="w")
+            widget = ctk.CTkEntry(
+                body, height=34, corner_radius=8, border_color=COLOR_BORDER,
+                fg_color=COLOR_SURFACE, show=show, font=(FONT, 11),
+            )
+            widget.pack(fill="x", pady=(3, 8))
+            return widget
+
+        self.current_entry = entry("Текущий пароль") if has_password else None
+        self.new_entry = entry("Новый пароль")
+        self.repeat_entry = entry("Повторите пароль")
+        self.error_label = ctk.CTkLabel(
+            body, text="", text_color=COLOR_DANGER, font=(FONT, 10),
+            wraplength=370, justify="left",
+        )
+        self.error_label.pack(anchor="w")
+        ctk.CTkButton(
+            body,
+            text="Сохранить",
+            command=self._save,
+            height=38,
+            corner_radius=19,
+            fg_color=COLOR_ACCENT,
+            hover_color=COLOR_ACCENT_HOVER,
+            font=(FONT, 11, "bold"),
+        ).pack(fill="x", pady=(8, 12))
+
+        self.transient(master)
+        self.grab_set()
+
+    def _save(self):
+        new = self.new_entry.get()
+        if not new or new != self.repeat_entry.get():
+            self.error_label.configure(text="Пароли не совпадают.")
+            return
+        current = self.current_entry.get() if self.current_entry else ""
+        try:
+            self.client.set_password(self.token, new, current)
+        except AuthError as exc:
+            self.error_label.configure(text=str(exc))
+            return
+        self.destroy()
+
+
 class SettingsWindow(ctk.CTkToplevel):
     def __init__(self, master, config: dict, user: dict):
         super().__init__(master)
@@ -1213,6 +1378,23 @@ class SettingsWindow(ctk.CTkToplevel):
             hover_color=COLOR_ACCENT_HOVER,
             font=(FONT, 11, "bold"),
         ).pack(fill="x", pady=(8, 14))
+
+        ctk.CTkButton(
+            body,
+            text=(
+                "Сменить пароль"
+                if user.get("has_password", True)
+                else "Задать пароль для входа"
+            ),
+            command=lambda: PasswordSetWindow(
+                self, self.client, self.token, bool(user.get("has_password", True))
+            ),
+            height=32,
+            fg_color=COLOR_SOFT,
+            hover_color=COLOR_BORDER,
+            text_color=COLOR_TEXT,
+            font=(FONT, 10),
+        ).pack(anchor="w", pady=(0, 12))
 
         two_factor_label = (
             "2FA включена" if user.get("totp_enabled")
@@ -1624,6 +1806,202 @@ class TransferWindow(ctk.CTkToplevel):
 
 
 # ---------------------------------------------------------------------------
+# Онлайн-аккаунт → локальный режим
+# ---------------------------------------------------------------------------
+
+
+class OnlineToLocalWindow(ctk.CTkToplevel):
+    def __init__(self, master, config: dict):
+        super().__init__(master)
+        self.config = config
+        self.source_url = base_url_for(config)
+        self.token = load_token(self.source_url)
+        self.title("Tea Larder — перенос в локальный режим")
+        self.geometry("540x330")
+        self.resizable(False, False)
+        self.configure(fg_color=COLOR_BG)
+
+        ctk.CTkLabel(
+            self,
+            text="Перенести аккаунт на этот компьютер",
+            font=(FONT, 17, "bold"),
+            text_color=COLOR_TEXT,
+        ).pack(anchor="w", padx=24, pady=(22, 4))
+        ctk.CTkLabel(
+            self,
+            text=(
+                f"Источник: {self.source_url}\n"
+                "Локальный сервер будет запущен автоматически. "
+                "Повторный перенос не создаёт дубли."
+            ),
+            font=(FONT, 10),
+            text_color=COLOR_MUTED,
+            justify="left",
+            wraplength=480,
+        ).pack(anchor="w", padx=24, pady=(0, 14))
+
+        self.progress = ctk.CTkProgressBar(
+            self, height=10, corner_radius=5,
+            progress_color=COLOR_ACCENT, fg_color=COLOR_SOFT,
+        )
+        self.progress.set(0)
+        self.progress.pack(fill="x", padx=24, pady=(8, 6))
+        self.status = ctk.CTkLabel(
+            self, text="Готово к переносу.", font=(FONT, 10),
+            text_color=COLOR_MUTED, wraplength=480, justify="left",
+        )
+        self.status.pack(anchor="w", padx=24)
+        self.start_button = ctk.CTkButton(
+            self,
+            text="Начать перенос",
+            command=self._start,
+            height=38,
+            corner_radius=19,
+            fg_color=COLOR_ACCENT,
+            hover_color=COLOR_ACCENT_HOVER,
+            font=(FONT, 11, "bold"),
+        )
+        self.start_button.pack(fill="x", padx=24, pady=(16, 20))
+
+        self.transient(master)
+        self.grab_set()
+
+    def _start(self):
+        if not self.token:
+            self.status.configure(
+                text="Нужен вход в онлайн-аккаунт.", text_color=COLOR_DANGER
+            )
+            return
+        if not ensure_local_server():
+            self.status.configure(
+                text="Не удалось запустить локальный сервер.",
+                text_color=COLOR_DANGER,
+            )
+            return
+        self.start_button.configure(state="disabled", text="Переносим…")
+        threading.Thread(target=self._worker, daemon=True).start()
+
+    def _worker(self):
+        try:
+            headers = {"Authorization": f"Token {self.token}"}
+            verify = _tls_verify()
+            teas = self._fetch_source(headers, verify)
+            total = len(teas)
+            created = 0
+            images = 0
+            for index, tea in enumerate(teas, start=1):
+                source_key = tea.get("source_key") or str(
+                    uuid.uuid5(
+                        uuid.NAMESPACE_URL,
+                        f"tealarder:{self.source_url}:{tea['id']}",
+                    )
+                )
+                data = {
+                    "source_key": source_key,
+                    "name": tea.get("name") or "",
+                    "place_of_purchase": tea.get("place_of_purchase") or "",
+                    "description": tea.get("description") or "",
+                    "tea_type": tea.get("tea_type") or "other",
+                    "availability": str(bool(tea.get("availability"))).lower(),
+                    "place_of_harvest": tea.get("place_of_harvest") or "China",
+                }
+                for key in ("price", "mark", "year_of_harvest"):
+                    value = tea.get(key)
+                    if value not in (None, ""):
+                        data[key] = value
+                files = []
+                photo = self._download(tea.get("photo"), verify)
+                if photo is not None:
+                    files.append(("photo", ("photo.jpg", photo)))
+                if not tea.get("source_key"):
+                    for image in tea.get("images") or []:
+                        content = self._download(
+                            image.get("image") if isinstance(image, dict) else None,
+                            verify,
+                        )
+                        if content is not None:
+                            files.append(("images", ("gallery.jpg", content)))
+                response = requests.post(
+                    f"{LOCAL_URL}/api/import/local/teas/",
+                    data=data,
+                    files=files or None,
+                    timeout=60,
+                )
+                if response.status_code >= 400:
+                    raise AuthError(self._error_text(response))
+                result = response.json()
+                if result.get("created"):
+                    created += 1
+                    images += int(result.get("images") or 0)
+                self.after(
+                    0,
+                    lambda done=index, count=total: self._progress(done, count),
+                )
+            self.after(0, lambda: self._done(total, created, images))
+        except Exception as exc:  # noqa: BLE001
+            self.after(0, lambda message=str(exc): self._fail(message))
+
+    def _fetch_source(self, headers, verify) -> list[dict]:
+        url = f"{self.source_url}/api/teas/?page_size=500"
+        teas = []
+        while url:
+            response = requests.get(
+                url, headers=headers, timeout=30, verify=verify
+            )
+            response.raise_for_status()
+            data = response.json()
+            teas.extend(data.get("results") or [])
+            url = data.get("next")
+        return teas
+
+    def _download(self, url: str | None, verify) -> bytes | None:
+        if not url:
+            return None
+        absolute = url if url.startswith("http") else urljoin(self.source_url + "/", url)
+        try:
+            response = requests.get(absolute, timeout=30, verify=verify)
+            response.raise_for_status()
+            return response.content
+        except requests.RequestException:
+            return None
+
+    @staticmethod
+    def _error_text(response) -> str:
+        try:
+            data = response.json()
+        except ValueError:
+            return f"HTTP {response.status_code}"
+        if isinstance(data, dict):
+            for value in data.values():
+                if isinstance(value, list) and value:
+                    return str(value[0])
+        return f"HTTP {response.status_code}"
+
+    def _progress(self, done: int, total: int) -> None:
+        self.progress.set(done / max(total, 1))
+        self.status.configure(text=f"Перенесено сортов: {done} из {total}…")
+
+    def _done(self, total: int, created: int, images: int) -> None:
+        self.progress.set(1)
+        self.status.configure(
+            text=f"Готово: обработано {total}, создано {created}, "
+            f"изображений {images}."
+        )
+        self.start_button.configure(state="normal", text="Повторить")
+        messagebox.showinfo(
+            "Tea Larder",
+            f"Перенос завершён.\nСортов: {total}\nСоздано: {created}\n"
+            f"Изображений: {images}",
+            parent=self,
+        )
+
+    def _fail(self, message: str) -> None:
+        self.status.configure(text=message, text_color=COLOR_DANGER)
+        self.start_button.configure(state="normal", text="Повторить")
+        messagebox.showerror("Tea Larder", message, parent=self)
+
+
+# ---------------------------------------------------------------------------
 # Меню аккаунта
 # ---------------------------------------------------------------------------
 
@@ -1714,8 +2092,47 @@ def _toggle_showcase(app, config: dict, user: dict) -> None:
     )
 
 
+def _change_mode(app, config: dict) -> None:
+    """Подтверждение перед сбросом режима; закрытие окна ничего не меняет."""
+    if not messagebox.askyesno(
+        "Tea Larder",
+        "Сменить режим хранения?\n\n"
+        "Данные не удаляются, но приложение перезапустится и попросит "
+        "выбрать режим заново.",
+        parent=app,
+    ):
+        return
+    save_config({**config, "mode": None})
+    _restart(app)
+
+
 def show_account_menu(app, button, config: dict, user: dict | None) -> None:
     menu = tk.Menu(app, tearoff=0)
+    if config.get("mode") == MODE_LOCAL:
+        menu.add_command(label="Локальный режим", state="disabled")
+        menu.add_separator()
+        menu.add_command(
+            label="Войти в онлайн-аккаунт…",
+            command=lambda: _login_online(app, config),
+        )
+        menu.add_command(
+            label="Перенести данные на сервер…",
+            command=lambda: TransferWindow(app, config),
+        )
+        menu.add_separator()
+        menu.add_command(
+            label="Сменить режим…",
+            command=lambda: _change_mode(app, config),
+        )
+        try:
+            menu.tk_popup(
+                button.winfo_rootx(),
+                button.winfo_rooty() + button.winfo_height(),
+            )
+        finally:
+            menu.grab_release()
+        return
+
     if user:
         label = user.get("display_name") or user.get("email") or "Аккаунт"
         menu.add_command(label=label, state="disabled")
@@ -1743,6 +2160,11 @@ def show_account_menu(app, button, config: dict, user: dict | None) -> None:
             label="Настройки аккаунта…",
             command=lambda: SettingsWindow(app, config, user),
         )
+        if config.get("mode") in (MODE_CLOUD, MODE_SELF_HOSTED):
+            menu.add_command(
+                label="Перенести в локальный режим…",
+                command=lambda: OnlineToLocalWindow(app, config),
+            )
         menu.add_command(
             label="Выйти",
             command=lambda: (
@@ -1752,7 +2174,7 @@ def show_account_menu(app, button, config: dict, user: dict | None) -> None:
         )
     else:
         menu.add_command(
-            label="Войти локально или создать аккаунт",
+            label="Войти или создать аккаунт",
             command=lambda: _login_from_menu(app, config),
         )
     menu.add_separator()
@@ -1768,11 +2190,7 @@ def show_account_menu(app, button, config: dict, user: dict | None) -> None:
         menu.add_separator()
     menu.add_command(
         label="Сменить режим…",
-        command=lambda: (
-            load_config(),
-            save_config({**config, "mode": None}),
-            _restart(app),
-        ),
+        command=lambda: _change_mode(app, config),
     )
     try:
         menu.tk_popup(button.winfo_rootx(), button.winfo_rooty() + button.winfo_height())
@@ -1809,8 +2227,17 @@ def run_startup() -> tuple[dict, dict | None, str | None]:
             save_config(config)
 
         base_url = base_url_for(config)
+        if config.get("mode") == MODE_LOCAL:
+            if not ensure_local_server():
+                messagebox.showerror(
+                    "Tea Larder",
+                    "Не удалось запустить локальный сервер.\n\n"
+                    "Проверьте, что установлены зависимости и выполнен "
+                    "`python manage.py migrate`.",
+                )
+                raise SystemExit(1)
         client = AuthClient(base_url)
-        token = load_token(base_url)
+        token = load_token(base_url) if config.get("mode") != MODE_LOCAL else None
         if token:
             try:
                 user = client.me(token)
@@ -1818,8 +2245,11 @@ def run_startup() -> tuple[dict, dict | None, str | None]:
                 clear_token(base_url)
                 token = None
 
-        allow_anonymous = config.get("mode") in (MODE_LOCAL, MODE_SELF_HOSTED)
-        if user is None:
+        allow_anonymous = config.get("mode") == MODE_SELF_HOSTED
+        if config.get("mode") == MODE_LOCAL:
+            user = None
+            token = None
+        elif user is None:
             if root is None:
                 root = ctk.CTk()
                 install_clipboard(root)

@@ -26,6 +26,8 @@ BRAND_NAME = "Чайная лавка"
 BRAND_TAGLINE = "коллекция и учёт"
 BRAND_SITE_TAGLINE = "каталог сортов"
 BRAND_FOOTER = "Tea Larder · личный каталог чая"
+GITHUB_URL = "https://github.com/gZEVI-1/TeaLarder"
+BOOSTY_URL = "https://boosty.to/gzevi"
 
 ROOT = Path(__file__).resolve().parent
 LOGO_SOURCE = ROOT / "logos-design" / "logo-light.png"

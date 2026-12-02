@@ -11,6 +11,7 @@ from django.contrib.auth import (
     get_user_model,
     login as django_login,
     logout as django_logout,
+    update_session_auth_hash,
 )
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
@@ -51,6 +52,7 @@ from .auth import (
 from .models import ApiToken, EmailCode, Tea, TeaImage
 from .qr import qr_data_uri
 from .serializers import TeaImportSerializer
+from tea_larder.version import __version__
 
 LOGGER = logging.getLogger(__name__)
 User = get_user_model()
@@ -74,6 +76,7 @@ def user_payload(user) -> dict:
         "email_verified": profile.email_verified_at is not None,
         "totp_enabled": profile.totp_enabled,
         "email_2fa_enabled": profile.email_2fa_enabled,
+        "has_password": user.has_usable_password(),
     }
 
 
@@ -124,7 +127,7 @@ class MetaView(APIView):
                 ),
                 "google_client_id": settings.GOOGLE_CLIENT_ID,
                 "public_base": settings.SITE_URL,
-                "version": "7.0",
+                "version": __version__,
             }
         )
 
@@ -346,6 +349,30 @@ class PasswordResetConfirmView(APIView):
         user.save(update_fields=["password"])
         revoke_all_tokens(user)
         return Response({"detail": "Пароль изменён."})
+
+
+class PasswordSetView(APIView):
+    """Задать пароль после входа через Google или сменить текущий."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        new_password = request.data.get("new_password") or ""
+        if request.user.has_usable_password():
+            current = request.data.get("current_password") or ""
+            if not request.user.check_password(current):
+                return Response(
+                    {"current_password": ["Неверный текущий пароль."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        error = validate_password_or_error(new_password)
+        if error:
+            return Response({"new_password": [error]}, status=400)
+
+        request.user.set_password(new_password)
+        request.user.save(update_fields=["password"])
+        update_session_auth_hash(request, request.user)
+        return Response({"detail": "Пароль сохранён."})
 
 
 class MeView(APIView):
@@ -675,6 +702,61 @@ class GoogleDesktopExchangeView(APIView):
 
         return Response(
             {"token": issue_token(user, name="desktop-google"), "user": user_payload(user)}
+        )
+
+
+class ImportLocalTeaView(APIView):
+    """Приём сорта из онлайн-аккаунта в локальную базу.
+
+    Доступен только в локальном режиме и только с loopback: это перенос
+    на машину пользователя, а не публичный импорт.
+    """
+
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        if settings.DEPLOYMENT_MODE != "local" or request.META.get(
+            "REMOTE_ADDR"
+        ) not in {"127.0.0.1", "::1", "localhost"}:
+            return Response(
+                {"detail": "Локальный импорт доступен только на этой машине."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        data = request.data.copy()
+        data.pop("photo", None)
+        serializer = TeaImportSerializer(data=data)
+        serializer.is_valid(raise_exception=True)
+        values = dict(serializer.validated_data)
+        source_key = values.pop("source_key")
+        tea = Tea.objects.filter(
+            owner__isnull=True, source_key=source_key
+        ).first()
+        created = tea is None
+        if tea is None:
+            tea = Tea.objects.create(owner=None, source_key=source_key, **values)
+        if request.FILES.get("photo"):
+            try:
+                forms.ImageField().clean(request.FILES["photo"])
+            except ValidationError:
+                pass
+            else:
+                tea.photo = request.FILES["photo"]
+                tea.save(update_fields=["photo"])
+        created_images = 0
+        for upload in request.FILES.getlist("images"):
+            try:
+                forms.ImageField().clean(upload)
+            except ValidationError:
+                continue
+            TeaImage.objects.create(tea=tea, image=upload)
+            created_images += 1
+        return Response(
+            {
+                "id": tea.pk,
+                "created": created,
+                "images": created_images,
+            },
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
 
 

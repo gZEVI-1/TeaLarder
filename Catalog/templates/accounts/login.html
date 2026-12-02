@@ -41,7 +41,6 @@
         </form>
         <div class="d-flex justify-content-between mt-3 small">
           <a href="{% url 'register' %}">Создать аккаунт</a>
-          <a href="{% url 'account-verify' %}">Подтвердить почту</a>
         </div>
         {% if google_enabled %}
           <a class="btn btn-outline-secondary w-100 mt-3" href="{% url 'google-start' %}">

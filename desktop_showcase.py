@@ -15,9 +15,13 @@ import math
 import mimetypes
 import os
 import queue
+import subprocess
+import sys
 import threading
 import time
 import tkinter as tk
+import webbrowser
+from tkinter import messagebox
 from collections import OrderedDict
 from dataclasses import dataclass
 from functools import cmp_to_key, lru_cache
@@ -32,7 +36,13 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageTk
 
 from tea_art import icon as art_icon
 from tea_art import stock_photo
-from tea_brand import BRAND_NAME, BRAND_TAGLINE, logo_image
+from tea_brand import (
+    BOOSTY_URL,
+    BRAND_NAME,
+    BRAND_TAGLINE,
+    GITHUB_URL,
+    logo_image,
+)
 from tea_format import format_mark, format_price
 
 # .env читаем до BASE_URL: адрес API и учётные данные берутся из него,
@@ -984,7 +994,7 @@ class TeaAdminApp(ctk.CTk):
             header,
             text=self._account_label(),
             command=self._open_account_menu,
-            width=150,
+            width=120,
             height=36,
             corner_radius=18,
             fg_color=COLOR_CHIP,
@@ -992,7 +1002,21 @@ class TeaAdminApp(ctk.CTk):
             text_color=COLOR_TEXT,
             font=(FONT, 11, "bold"),
         )
-        self.account_button.grid(row=0, column=3, padx=(0, 20), pady=14)
+        self.account_button.grid(row=0, column=3, padx=(0, 8), pady=14)
+
+        self.nav_button = ctk.CTkButton(
+            header,
+            text="Таблица",
+            command=self._open_table,
+            width=100,
+            height=36,
+            corner_radius=18,
+            fg_color=COLOR_CHIP,
+            hover_color=COLOR_CHIP_HOVER,
+            text_color=COLOR_TEXT,
+            font=(FONT, 11, "bold"),
+        )
+        self.nav_button.grid(row=0, column=4, padx=(0, 20), pady=14)
 
         toolbar = ctk.CTkFrame(self, fg_color="transparent")
         toolbar.grid(
@@ -1110,6 +1134,25 @@ class TeaAdminApp(ctk.CTk):
 
         self._build_sort_sidebar()
         self._rebuild_sort_criteria()
+
+        links = ctk.CTkFrame(self, fg_color="transparent")
+        links.grid(
+            row=3, column=0, columnspan=2, sticky="w", padx=20, pady=(0, 6)
+        )
+        for index, (text, url) in enumerate(
+            (("GitHub", GITHUB_URL), ("Boosty", BOOSTY_URL))
+        ):
+            label = ctk.CTkLabel(
+                links,
+                text=text,
+                font=(FONT, 9),
+                text_color=COLOR_MUTED,
+                cursor="hand2",
+            )
+            label.grid(row=0, column=index, padx=(0, 12))
+            label.bind(
+                "<Button-1>", lambda _event, link=url: webbrowser.open(link)
+            )
 
         self.bind("<Configure>", self._on_window_configure, add="+")
         self.bind("<ButtonRelease-1>", lambda _event: self._schedule_visible_photos(80), add="+")
@@ -3476,14 +3519,7 @@ class TeaAdminApp(ctk.CTk):
             pass
 
     def _account_label(self) -> str:
-        if not self.account:
-            return "Войти"
-        value = (
-            self.account.get("display_name")
-            or self.account.get("email")
-            or "Аккаунт"
-        )
-        return value if len(value) <= 18 else value[:17] + "…"
+        return "Настройки"
 
     def _open_account_menu(self) -> None:
         from tea_client import show_account_menu
@@ -3491,6 +3527,22 @@ class TeaAdminApp(ctk.CTk):
         show_account_menu(
             self, self.account_button, self.client_config, self.account
         )
+
+    def _open_table(self) -> None:
+        if getattr(sys, "frozen", False):
+            messagebox.showinfo(
+                "Tea Larder",
+                "Переключение доступно в сборке с двумя клиентами.",
+                parent=self,
+            )
+            return
+        script = Path(__file__).with_name("desktop_table.py")
+        try:
+            subprocess.Popen([sys.executable, str(script)], cwd=str(script.parent))
+        except OSError as exc:
+            messagebox.showerror("Tea Larder", str(exc), parent=self)
+            return
+        self.on_close()
 
     def on_close(self) -> None:
         self._closing = True

@@ -8,6 +8,7 @@ from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.cache import cache
 from django.test import override_settings
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from Catalog.auth import (
@@ -495,3 +496,30 @@ class AuthApiTests(APITestCase):
     def test_invalid_token_is_rejected(self):
         self.client.credentials(HTTP_AUTHORIZATION="Token tl_invalid")
         self.assertEqual(self.client.get("/api/auth/me/").status_code, 401)
+
+    def test_google_user_can_set_password_and_login(self):
+        user = User.objects.create_user(
+            username="google-only@example.com",
+            email="google-only@example.com",
+        )
+        user.set_unusable_password()
+        user.save(update_fields=["password"])
+        user.profile.email_verified_at = timezone.now()
+        user.profile.save(update_fields=["email_verified_at"])
+        self.client.force_authenticate(user)
+
+        response = self.client.post(
+            "/api/auth/password/set/",
+            {"new_password": "StrongPass123!"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+
+        self.client.force_authenticate(None)
+        login = self.client.post(
+            "/api/auth/login/",
+            {"email": "google-only@example.com", "password": "StrongPass123!"},
+            format="json",
+        )
+        self.assertEqual(login.status_code, 200)
+        self.assertIn("token", login.data)

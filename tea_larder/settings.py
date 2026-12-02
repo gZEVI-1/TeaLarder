@@ -144,7 +144,7 @@ WSGI_APPLICATION = 'tea_larder.wsgi.application'
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+        'NAME': os.getenv('TEA_DB_PATH', str(BASE_DIR / 'db.sqlite3')),
     }
 }
 
@@ -233,7 +233,7 @@ else:
     }
 
 MEDIA_URL = '/media/'
-MEDIA_ROOT = BASE_DIR / 'media'
+MEDIA_ROOT = Path(os.getenv("TEA_MEDIA_ROOT", str(BASE_DIR / "media")))
 
 
 # ---------------------------------------------------------------------------

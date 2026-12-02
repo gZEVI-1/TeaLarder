@@ -53,6 +53,18 @@
       </div>
 
       <hr class="my-4">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div>
+          <strong>Пароль</strong>
+          <div class="text-muted small">
+            {% if request.user.has_usable_password %}Смена пароля для входа по e-mail{% else %}Задайте пароль, чтобы входить без Google{% endif %}
+          </div>
+        </div>
+        <a class="btn btn-outline-success btn-sm" href="{% url 'account-password' %}">
+          {% if request.user.has_usable_password %}Сменить{% else %}Задать{% endif %}
+        </a>
+      </div>
+
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
         <div>
           <strong>Двойная аутентификация</strong>

@@ -48,6 +48,7 @@ urlpatterns = [
     path('accounts/logout/', auth_pages.logout_view, name='logout'),
     path('accounts/verify/', auth_pages.verify_view, name='account-verify'),
     path('accounts/2fa/', auth_pages.two_factor_view, name='account-2fa'),
+    path('accounts/password/', auth_pages.password_view, name='account-password'),
     path('accounts/', auth_pages.account_view, name='account'),
 
     path('admin/', admin.site.urls),

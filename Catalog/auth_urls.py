@@ -27,6 +27,11 @@ urlpatterns = [
         name="api-password-reset-confirm",
     ),
     path(
+        "auth/password/set/",
+        auth_api.PasswordSetView.as_view(),
+        name="api-password-set",
+    ),
+    path(
         "auth/2fa/setup/",
         auth_api.TwoFactorSetupView.as_view(),
         name="api-2fa-setup",
@@ -65,6 +70,11 @@ urlpatterns = [
         "import/teas/",
         auth_api.ImportTeaView.as_view(),
         name="api-import-tea",
+    ),
+    path(
+        "import/local/teas/",
+        auth_api.ImportLocalTeaView.as_view(),
+        name="api-import-local-tea",
     ),
     path(
         "import/teas/<int:pk>/images/",
