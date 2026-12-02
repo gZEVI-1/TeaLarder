@@ -42,6 +42,11 @@ urlpatterns = [
         name="api-2fa-disable",
     ),
     path(
+        "auth/2fa/email/",
+        auth_api.EmailTwoFactorView.as_view(),
+        name="api-2fa-email",
+    ),
+    path(
         "auth/google/",
         auth_api.GoogleStartView.as_view(),
         name="api-google-start",

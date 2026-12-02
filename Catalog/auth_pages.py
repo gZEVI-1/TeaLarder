@@ -33,6 +33,7 @@ from .auth import (
 )
 from .auth_forms import (
     AccountForm,
+    EmailTwoFactorForm,
     LoginForm,
     RegisterForm,
     TwoFactorConfirmForm,
@@ -75,6 +76,7 @@ def login_view(request):
 
     form = LoginForm(request.POST or None)
     two_factor_form = None
+    email_code_sent = False
     next_url = _safe_next(request)
 
     if request.method == "POST" and request.POST.get("challenge"):
@@ -91,9 +93,16 @@ def login_view(request):
             else:
                 profile = profile_for(user)
                 code = two_factor_form.cleaned_data["code"]
-                if verify_totp(profile.totp_secret, code) or consume_recovery_code(
+                matched = verify_totp(profile.totp_secret, code) or consume_recovery_code(
                     profile, code
-                ):
+                )
+                email_record = None
+                if not matched and profile.email_2fa_enabled:
+                    email_record = verify_email_code(user.email, "2fa", code)
+                    matched = email_record is not None
+                if matched:
+                    if email_record is not None:
+                        email_record.delete()
                     django_login(
                         request, user, backend="Catalog.auth.EmailBackend"
                     )
@@ -109,7 +118,25 @@ def login_view(request):
                 form.add_error(None, "Неверный e-mail или пароль.")
             else:
                 profile = profile_for(user)
-                if profile.totp_enabled:
+                if (
+                    profile.email_verified_at is None
+                    and not user.is_superuser
+                ):
+                    if not code_resend_too_soon(user.email, "verify"):
+                        issue_email_code(user.email, "verify", user=user)
+                    messages.info(
+                        request,
+                        "Сначала подтвердите e-mail. Мы отправили код на почту.",
+                    )
+                    return redirect(
+                        f"{reverse('account-verify')}?email={user.email}"
+                    )
+                if profile.totp_enabled or profile.email_2fa_enabled:
+                    if profile.email_2fa_enabled and not code_resend_too_soon(
+                        user.email, "2fa"
+                    ):
+                        issue_email_code(user.email, "2fa", user=user)
+                        email_code_sent = True
                     two_factor_form = TwoFactorLoginForm(
                         initial={
                             "challenge": sign_payload(
@@ -129,6 +156,7 @@ def login_view(request):
         {
             "form": form,
             "two_factor_form": two_factor_form,
+            "email_code_sent": email_code_sent,
             "next": next_url,
             "google_enabled": bool(
                 settings.GOOGLE_WEB_CLIENT_ID
@@ -152,14 +180,14 @@ def register_view(request):
         )
         profile = profile_for(user)
         display_name = form.cleaned_data["display_name"].strip()
-        if display_name:
-            profile.display_name = display_name
-            profile.save(update_fields=["display_name", "updated_at"])
+        if not display_name:
+            display_name = email.split("@", 1)[0][:80]
+        profile.display_name = display_name
+        profile.save(update_fields=["display_name", "updated_at"])
         issue_email_code(email, "verify", user=user)
-        django_login(request, user, backend="Catalog.auth.EmailBackend")
         messages.info(
             request,
-            "Аккаунт создан. Мы отправили код подтверждения на почту.",
+            "Аккаунт создан. Подтвердите почту кодом из письма.",
         )
         return redirect(f"{reverse('account-verify')}?email={email}")
 
@@ -214,7 +242,10 @@ def verify_view(request):
                 )
             record.delete()
             messages.success(request, "Почта подтверждена.")
-            return redirect(_profile_page_url())
+            django_login(
+                request, user, backend="Catalog.auth.EmailBackend"
+            )
+            return redirect(_after_login_url(user, ""))
 
     return render(
         request,
@@ -264,7 +295,28 @@ def two_factor_view(request):
     profile = profile_for(request.user)
     confirm_form = TwoFactorConfirmForm(request.POST or None)
     disable_form = TwoFactorDisableForm(request.POST or None)
+    email_form = EmailTwoFactorForm(request.POST or None)
     recovery_codes = None
+
+    if request.method == "POST" and "email_2fa_enable" in request.POST:
+        if profile.email_verified_at is None:
+            messages.error(request, "Сначала подтвердите e-mail.")
+        else:
+            profile.email_2fa_enabled = True
+            profile.save(update_fields=["email_2fa_enabled", "updated_at"])
+            messages.success(request, "2FA по почте включена.")
+            return redirect(reverse("account-2fa"))
+    elif request.method == "POST" and "email_2fa_disable" in request.POST:
+        if email_form.is_valid():
+            if not request.user.check_password(email_form.cleaned_data["password"]):
+                email_form.add_error("password", "Неверный пароль.")
+            else:
+                profile.email_2fa_enabled = False
+                profile.save(
+                    update_fields=["email_2fa_enabled", "updated_at"]
+                )
+                messages.success(request, "2FA по почте отключена.")
+                return redirect(reverse("account-2fa"))
 
     if not profile.totp_enabled:
         if not profile.totp_secret:
@@ -326,6 +378,7 @@ def two_factor_view(request):
             "profile": profile,
             "confirm_form": confirm_form,
             "disable_form": disable_form,
+            "email_form": email_form,
             "secret": profile.totp_secret if not profile.totp_enabled else "",
             "uri": uri,
             "qr": qr_data_uri(uri) if uri else "",

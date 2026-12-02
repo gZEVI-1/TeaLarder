@@ -38,14 +38,26 @@ class AuthApiTests(APITestCase):
         cache.clear()
         mail.outbox.clear()
 
-    def register(self, email="owner@example.com", password="StrongPass123!"):
+    def register(
+        self, email="owner@example.com", password="StrongPass123!", verify=True
+    ):
         response = self.client.post(
             "/api/auth/register/",
             {"email": email, "password": password, "display_name": "Владелец"},
             format="json",
         )
         self.assertEqual(response.status_code, 201, response.data)
-        return response.data
+        data = response.data
+        if not verify:
+            return data
+        code = code_from_last_mail()
+        verified = self.client.post(
+            "/api/auth/email-code/verify/",
+            {"email": email, "purpose": "verify", "code": code},
+            format="json",
+        )
+        self.assertEqual(verified.status_code, 200, verified.data)
+        return {**data, **verified.data}
 
     def auth(self, token):
         self.client.credentials(HTTP_AUTHORIZATION=f"Token {token}")
@@ -57,17 +69,30 @@ class AuthApiTests(APITestCase):
         self.assertTrue(response.data["registration_open"])
 
     def test_register_login_and_me(self):
-        data = self.register()
-        self.assertIn("token", data)
+        data = self.register(verify=False)
+        self.assertNotIn("token", data)
+        self.assertTrue(data["verification_sent"])
         self.assertEqual(data["user"]["email"], "owner@example.com")
         self.assertEqual(len(mail.outbox), 1)
         self.assertIn("код", mail.outbox[0].body.lower())
 
-        self.auth(data["token"])
+        verified = self.client.post(
+            "/api/auth/email-code/verify/",
+            {
+                "email": "owner@example.com",
+                "purpose": "verify",
+                "code": code_from_last_mail(),
+            },
+            format="json",
+        )
+        self.assertEqual(verified.status_code, 200, verified.data)
+        self.assertIn("token", verified.data)
+
+        self.auth(verified.data["token"])
         me = self.client.get("/api/auth/me/")
         self.assertEqual(me.status_code, 200)
         self.assertEqual(me.data["user"]["display_name"], "Владелец")
-        self.assertFalse(me.data["user"]["email_verified"])
+        self.assertTrue(me.data["user"]["email_verified"])
 
         logout = self.client.post("/api/auth/logout/")
         self.assertEqual(logout.status_code, 204)
@@ -119,7 +144,8 @@ class AuthApiTests(APITestCase):
         self.assertIn("token", response.data)
 
     def test_email_verification_marks_profile(self):
-        data = self.register()
+        data = self.register(verify=False)
+        self.assertNotIn("token", data)
         code = code_from_last_mail()
         response = self.client.post(
             "/api/auth/email-code/verify/",
@@ -133,10 +159,21 @@ class AuthApiTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.data["verified"])
         self.assertIsNotNone(User.objects.get(email="owner@example.com").profile.email_verified_at)
+        self.assertIn("token", response.data)
+
+    def test_unverified_login_requires_email_verification(self):
+        self.register(verify=False)
+        response = self.client.post(
+            "/api/auth/login/",
+            {"email": "owner@example.com", "password": "StrongPass123!"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data["email_verification_required"])
         self.assertNotIn("token", response.data)
 
     def test_email_code_wrong_value_and_attempts(self):
-        self.register()
+        self.register(verify=False)
         for _ in range(5):
             response = self.client.post(
                 "/api/auth/email-code/verify/",
@@ -161,7 +198,7 @@ class AuthApiTests(APITestCase):
         self.assertEqual(response.status_code, 400)
 
     def test_email_code_resend_is_throttled(self):
-        self.register()
+        self.register(verify=False)
         response = self.client.post(
             "/api/auth/email-code/",
             {"email": "owner@example.com", "purpose": "verify"},
@@ -300,6 +337,47 @@ class AuthApiTests(APITestCase):
         )
         self.assertEqual(disable.status_code, 200)
         self.assertFalse(User.objects.get(email="owner@example.com").profile.totp_enabled)
+
+    def test_email_2fa_enable_and_login(self):
+        data = self.register()
+        self.auth(data["token"])
+        enabled = self.client.post(
+            "/api/auth/2fa/email/",
+            {"action": "enable"},
+            format="json",
+        )
+        self.assertEqual(enabled.status_code, 200)
+        self.assertTrue(enabled.data["email_2fa_enabled"])
+        self.client.credentials()
+
+        login = self.client.post(
+            "/api/auth/login/",
+            {"email": "owner@example.com", "password": "StrongPass123!"},
+            format="json",
+        )
+        self.assertEqual(login.status_code, 200)
+        self.assertTrue(login.data["two_factor_required"])
+        self.assertTrue(login.data["email_2fa"])
+        self.assertNotIn("token", login.data)
+
+        verified = self.client.post(
+            "/api/auth/login/2fa/",
+            {"challenge": login.data["challenge"], "code": code_from_last_mail()},
+            format="json",
+        )
+        self.assertEqual(verified.status_code, 200)
+        self.assertIn("token", verified.data)
+
+        self.auth(verified.data["token"])
+        disabled = self.client.post(
+            "/api/auth/2fa/email/",
+            {"action": "disable", "password": "StrongPass123!"},
+            format="json",
+        )
+        self.assertEqual(disabled.status_code, 200)
+        self.assertFalse(
+            User.objects.get(email="owner@example.com").profile.email_2fa_enabled
+        )
 
     def test_google_login_is_disabled_without_credentials(self):
         response = self.client.get("/api/auth/google/")

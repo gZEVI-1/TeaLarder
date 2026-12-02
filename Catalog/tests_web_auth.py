@@ -25,8 +25,10 @@ class WebAuthTests(TestCase):
     def setUp(self):
         mail.outbox.clear()
 
-    def register(self, email="owner@example.com", password="StrongPass123!"):
-        return self.client.post(
+    def register(
+        self, email="owner@example.com", password="StrongPass123!", verify=True
+    ):
+        response = self.client.post(
             "/accounts/register/",
             {
                 "email": email,
@@ -35,29 +37,49 @@ class WebAuthTests(TestCase):
                 "password2": password,
             },
         )
+        if verify:
+            self.verify(email)
+        return response
+
+    def verify(self, email="owner@example.com"):
+        return self.client.post(
+            "/accounts/verify/",
+            {
+                "email": email,
+                "purpose": "verify",
+                "code": code_from_mail(),
+            },
+        )
 
     def test_login_and_register_pages_open(self):
         self.assertEqual(self.client.get("/accounts/login/").status_code, 200)
         self.assertEqual(self.client.get("/accounts/register/").status_code, 200)
 
-    def test_register_logs_in_and_sends_code(self):
-        response = self.register()
+    def test_register_requires_email_verification(self):
+        response = self.register(verify=False)
         self.assertEqual(response.status_code, 302)
         self.assertTrue(User.objects.filter(email="owner@example.com").exists())
         self.assertEqual(len(mail.outbox), 1)
-        self.assertEqual(self.client.get("/accounts/").status_code, 200)
+        self.assertEqual(self.client.get("/accounts/").status_code, 302)
 
-    def test_verify_marks_email(self):
-        self.register()
+    def test_verify_marks_email_and_logs_in(self):
+        self.register(verify=False)
         email = User.objects.get(email="owner@example.com").email
-        code = code_from_mail()
-        response = self.client.post(
-            "/accounts/verify/",
-            {"email": email, "purpose": "verify", "code": code},
-        )
+        response = self.verify(email)
         self.assertEqual(response.status_code, 302)
         profile = Profile.objects.get(user__email=email)
         self.assertIsNotNone(profile.email_verified_at)
+        self.assertEqual(self.client.get("/accounts/").status_code, 200)
+
+    def test_unverified_login_redirects_to_verification(self):
+        self.register(verify=False)
+        response = self.client.post(
+            "/accounts/login/",
+            {"email": "owner@example.com", "password": "StrongPass123!"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/accounts/verify/", response.url)
+        self.assertEqual(self.client.get("/accounts/").status_code, 302)
 
     def test_login_and_logout(self):
         self.register()
@@ -123,6 +145,32 @@ class WebAuthTests(TestCase):
         second = self.client.post(
             "/accounts/login/",
             {"challenge": challenge, "code": totp_now(secret)},
+        )
+        self.assertEqual(second.status_code, 302)
+
+    def test_email_2fa_enable_and_login(self):
+        self.register()
+        page = self.client.get("/accounts/2fa/")
+        self.assertContains(page, "Второй фактор по почте")
+        enabled = self.client.post(
+            "/accounts/2fa/", {"email_2fa_enable": "1"}
+        )
+        self.assertEqual(enabled.status_code, 302)
+        self.assertTrue(
+            Profile.objects.get(user__email="owner@example.com").email_2fa_enabled
+        )
+        self.client.post("/accounts/logout/")
+
+        first = self.client.post(
+            "/accounts/login/",
+            {"email": "owner@example.com", "password": "StrongPass123!"},
+        )
+        self.assertEqual(first.status_code, 200)
+        self.assertContains(first, "Код отправлен на вашу почту")
+        challenge = first.context["two_factor_form"]["challenge"].value()
+        second = self.client.post(
+            "/accounts/login/",
+            {"challenge": challenge, "code": code_from_mail()},
         )
         self.assertEqual(second.status_code, 302)
 

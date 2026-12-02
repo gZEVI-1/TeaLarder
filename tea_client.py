@@ -296,6 +296,22 @@ class AuthClient:
             json={"password": password, "code": code},
         )
 
+    def enable_email_2fa(self, token: str) -> dict:
+        return self._request(
+            "POST",
+            "/api/auth/2fa/email/",
+            token=token,
+            json={"action": "enable"},
+        )
+
+    def disable_email_2fa(self, token: str, password: str) -> dict:
+        return self._request(
+            "POST",
+            "/api/auth/2fa/email/",
+            token=token,
+            json={"action": "disable", "password": password},
+        )
+
     def logout(self, token: str) -> None:
         try:
             self._request("POST", "/api/auth/logout/", token=token)
@@ -465,6 +481,8 @@ class AuthWindow(ctk.CTkToplevel):
         self.result: dict | None = None
         self.register_mode = False
         self.challenge: str | None = None
+        self.verification_email: str | None = None
+        self.email_2fa = False
         self.google_enabled = False
         try:
             self.google_enabled = bool(
@@ -474,18 +492,19 @@ class AuthWindow(ctk.CTkToplevel):
             pass
 
         self.title("Tea Larder — вход")
-        self.geometry("440x600")
+        self.geometry("440x690")
         self.resizable(False, False)
         self.configure(fg_color=COLOR_BG)
 
         header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, corner_radius=0)
         header.pack(fill="x")
-        ctk.CTkLabel(
+        self.header_title = ctk.CTkLabel(
             header,
             text="Вход в Tea Larder",
             font=(FONT, 19, "bold"),
             text_color=COLOR_TEXT,
-        ).pack(anchor="w", padx=24, pady=(22, 2))
+        )
+        self.header_title.pack(anchor="w", padx=24, pady=(22, 2))
         self.subtitle = ctk.CTkLabel(
             header,
             text=self.client.base_url,
@@ -515,18 +534,29 @@ class AuthWindow(ctk.CTkToplevel):
         )
         self.password_entry.pack(fill="x", pady=(4, 10))
 
+        self.confirm_label = ctk.CTkLabel(
+            body, text="Повторите пароль", font=(FONT, 11, "bold"),
+            text_color=COLOR_TEXT,
+        )
+        self.confirm_entry = ctk.CTkEntry(
+            body, height=38, corner_radius=8, border_color=COLOR_BORDER,
+            fg_color=COLOR_SURFACE, show="•", font=(FONT, 12),
+        )
+
         self.name_label = ctk.CTkLabel(
-            body, text="Как вас зовут", font=(FONT, 11, "bold"), text_color=COLOR_TEXT
+            body, text="Имя (необязательно)", font=(FONT, 11, "bold"),
+            text_color=COLOR_TEXT,
         )
         self.name_entry = ctk.CTkEntry(
             body, height=38, corner_radius=8, border_color=COLOR_BORDER,
             fg_color=COLOR_SURFACE, font=(FONT, 12),
+            placeholder_text="Если пусто — часть e-mail до @",
         )
         self.name_label.pack(anchor="w")
         self.name_entry.pack(fill="x", pady=(4, 10))
 
         self.code_label = ctk.CTkLabel(
-            body, text="Код из приложения", font=(FONT, 11, "bold"),
+            body, text="Код из приложения или из письма", font=(FONT, 11, "bold"),
             text_color=COLOR_TEXT,
         )
         self.code_entry = ctk.CTkEntry(
@@ -551,6 +581,17 @@ class AuthWindow(ctk.CTkToplevel):
             font=(FONT, 12, "bold"),
         )
         self.primary.pack(fill="x", pady=(2, 8))
+
+        self.resend_button = ctk.CTkButton(
+            body,
+            text="Отправить код ещё раз",
+            command=self._resend_code,
+            height=30,
+            fg_color="transparent",
+            hover_color=COLOR_SOFT,
+            text_color=COLOR_ACCENT,
+            font=(FONT, 10),
+        )
 
         self.switch_button = ctk.CTkButton(
             body,
@@ -604,19 +645,33 @@ class AuthWindow(ctk.CTkToplevel):
 
     def _set_register(self, value: bool):
         self.register_mode = value
+        self.challenge = None
+        self.verification_email = None
+        self.email_2fa = False
+        self.code_label.pack_forget()
+        self.code_entry.pack_forget()
+        self.resend_button.pack_forget()
         if value:
+            self.confirm_label.pack(anchor="w", before=self.error_label)
+            self.confirm_entry.pack(
+                fill="x", pady=(4, 10), before=self.error_label
+            )
             self.name_label.pack(anchor="w", before=self.error_label)
             self.name_entry.pack(
                 fill="x", pady=(4, 10), before=self.error_label
             )
             self.primary.configure(text="Создать аккаунт")
             self.switch_button.configure(text="У меня уже есть аккаунт")
+            self.header_title.configure(text="Регистрация в Tea Larder")
             self.title("Tea Larder — регистрация")
         else:
+            self.confirm_label.pack_forget()
+            self.confirm_entry.pack_forget()
             self.name_label.pack_forget()
             self.name_entry.pack_forget()
             self.primary.configure(text="Войти")
             self.switch_button.configure(text="Создать аккаунт")
+            self.header_title.configure(text="Вход в Tea Larder")
             self.title("Tea Larder — вход")
 
     def _toggle_mode(self):
@@ -630,13 +685,32 @@ class AuthWindow(ctk.CTkToplevel):
             self.result = result
             self.destroy()
 
-    def _show_code(self):
+    def _show_code(self, label="Код из приложения или из письма", hint=""):
+        self.code_label.configure(text=label)
         self.code_label.pack(anchor="w", before=self.error_label)
         self.code_entry.pack(
             fill="x", pady=(4, 10), before=self.error_label
         )
+        if self.verification_email or (self.challenge and self.email_2fa):
+            self.resend_button.pack(fill="x", pady=(0, 8), before=self.error_label)
+        else:
+            self.resend_button.pack_forget()
         self.primary.configure(text="Подтвердить код")
-        self.error_label.configure(text="Введите код из приложения-аутентификатора.")
+        self.error_label.configure(
+            text=hint or "Введите код из приложения-аутентификатора."
+        )
+
+    def _resend_code(self):
+        purpose = "verify" if self.verification_email else "2fa"
+        email = self.verification_email or self.email_entry.get().strip()
+        if not email:
+            return
+        try:
+            self.client.send_email_code(email, purpose)
+        except AuthError as exc:
+            self.error_label.configure(text=str(exc))
+            return
+        self.error_label.configure(text="Код отправлен ещё раз.")
 
     def _submit(self):
         self.error_label.configure(text="")
@@ -648,14 +722,34 @@ class AuthWindow(ctk.CTkToplevel):
         self.primary.configure(state="disabled", text="Подождите…")
         self.update_idletasks()
         try:
-            if self.challenge:
+            if self.verification_email:
+                code = self.code_entry.get().strip()
+                if not code:
+                    self.primary.configure(state="normal", text="Подтвердить код")
+                    self.error_label.configure(text="Введите код из письма.")
+                    return
+                data = self.client.verify_email_code(
+                    self.verification_email, code
+                )
+            elif self.challenge:
                 data = self.client.login_2fa(
                     self.challenge, self.code_entry.get().strip()
                 )
             elif self.register_mode:
-                data = self.client.register(
-                    email, password, self.name_entry.get().strip()
+                confirm = self.confirm_entry.get()
+                if not confirm:
+                    self.primary.configure(state="normal", text="Создать аккаунт")
+                    self.error_label.configure(text="Повторите пароль.")
+                    return
+                if password != confirm:
+                    self.primary.configure(state="normal", text="Создать аккаунт")
+                    self.error_label.configure(text="Пароли не совпадают.")
+                    return
+                display_name = (
+                    self.name_entry.get().strip()
+                    or email.split("@", 1)[0]
                 )
+                data = self.client.register(email, password, display_name)
             else:
                 data = self.client.login(email, password)
         except AuthError as exc:
@@ -663,13 +757,44 @@ class AuthWindow(ctk.CTkToplevel):
             self.error_label.configure(text=str(exc))
             return
 
-        if data.get("two_factor_required"):
-            self.challenge = data.get("challenge")
+        if data.get("email_verification_required"):
+            self.challenge = None
+            self.verification_email = data.get("email") or email
             self.primary.configure(state="normal")
-            self._show_code()
+            self._show_code(
+                "Код из письма",
+                "Подтвердите e-mail: введите код из письма.",
+            )
             return
 
-        self.result = {"token": data.get("token"), "user": data.get("user")}
+        if data.get("verification_sent") and not data.get("token"):
+            self.verification_email = email
+            self.primary.configure(state="normal")
+            self._show_code(
+                "Код из письма",
+                "Аккаунт создан. Введите код из письма.",
+            )
+            return
+
+        if data.get("two_factor_required"):
+            self.challenge = data.get("challenge")
+            self.verification_email = None
+            self.email_2fa = bool(data.get("email_2fa"))
+            self.primary.configure(state="normal")
+            hint = "Введите код из приложения."
+            if data.get("email_sent"):
+                hint = "Код отправлен на почту и в приложение."
+            elif data.get("email_2fa"):
+                hint = "Введите код из письма или приложения."
+            self._show_code("Код подтверждения", hint)
+            return
+
+        token = data.get("token")
+        if not token:
+            self.primary.configure(state="normal", text="Войти")
+            self.error_label.configure(text="Сервер не выдал токен.")
+            return
+        self.result = {"token": token, "user": data.get("user")}
         self.destroy()
 
     def _skip(self):
@@ -1109,8 +1234,75 @@ class SettingsWindow(ctk.CTkToplevel):
                 font=(FONT, 10),
             ).pack(anchor="w", pady=(4, 12))
 
+        self.email_2fa_label = ctk.CTkLabel(
+            body,
+            text=(
+                "2FA по почте включена"
+                if user.get("email_2fa_enabled")
+                else "2FA по почте не включена"
+            ),
+            font=(FONT, 10, "bold"),
+            text_color=COLOR_TEXT,
+        )
+        self.email_2fa_label.pack(anchor="w", pady=(0, 2))
+        self.email_2fa_button = ctk.CTkButton(
+            body,
+            text=(
+                "Отключить 2FA по почте"
+                if user.get("email_2fa_enabled")
+                else "Включить 2FA по почте"
+            ),
+            command=self._toggle_email_2fa,
+            height=32,
+            fg_color=COLOR_SOFT,
+            hover_color=COLOR_BORDER,
+            text_color=COLOR_TEXT,
+            font=(FONT, 10),
+        )
+        self.email_2fa_button.pack(anchor="w", pady=(4, 12))
+
         self.transient(master)
         self.grab_set()
+
+    def _toggle_email_2fa(self):
+        if not self.token:
+            self.error_label.configure(text="Нужен вход в аккаунт.")
+            return
+        enabled = bool(self.user.get("email_2fa_enabled"))
+        try:
+            if enabled:
+                password = simpledialog.askstring(
+                    "Отключение 2FA по почте",
+                    "Пароль:",
+                    show="•",
+                    parent=self,
+                )
+                if not password:
+                    return
+                data = self.client.disable_email_2fa(self.token, password)
+            else:
+                data = self.client.enable_email_2fa(self.token)
+        except AuthError as exc:
+            self.error_label.configure(text=str(exc))
+            return
+        self.user["email_2fa_enabled"] = bool(
+            data.get("email_2fa_enabled")
+        )
+        self.email_2fa_label.configure(
+            text=(
+                "2FA по почте включена"
+                if self.user["email_2fa_enabled"]
+                else "2FA по почте не включена"
+            )
+        )
+        self.email_2fa_button.configure(
+            text=(
+                "Отключить 2FA по почте"
+                if self.user["email_2fa_enabled"]
+                else "Включить 2FA по почте"
+            )
+        )
+        self.error_label.configure(text="Настройка 2FA по почте обновлена.")
 
     def _send_verify(self):
         if not self.token:

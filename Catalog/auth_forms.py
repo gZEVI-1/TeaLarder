@@ -40,10 +40,15 @@ class RegisterForm(forms.Form):
         ),
     )
     display_name = forms.CharField(
-        label="Имя",
+        label="Имя (необязательно)",
         required=False,
         max_length=80,
-        widget=forms.TextInput(attrs={"class": "form-control"}),
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control",
+                "placeholder": "Если пусто — часть e-mail до @",
+            }
+        ),
     )
     password1 = forms.CharField(
         label="Пароль",
@@ -93,10 +98,19 @@ class VerifyForm(forms.Form):
 class TwoFactorLoginForm(forms.Form):
     challenge = forms.CharField(widget=forms.HiddenInput)
     code = forms.CharField(
-        label="Код из приложения",
+        label="Код из приложения или из письма",
         max_length=16,
         widget=forms.TextInput(
             attrs={"class": "form-control", "inputmode": "numeric"}
+        ),
+    )
+
+
+class EmailTwoFactorForm(forms.Form):
+    password = forms.CharField(
+        label="Пароль для отключения",
+        widget=forms.PasswordInput(
+            attrs={"class": "form-control", "autocomplete": "current-password"}
         ),
     )
 

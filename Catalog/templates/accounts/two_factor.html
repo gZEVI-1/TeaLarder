@@ -55,6 +55,34 @@
         </form>
       {% endif %}
 
+      <hr class="my-4">
+      <h2 class="h5 mb-2">Второй фактор по почте</h2>
+      {% if profile.email_2fa_enabled %}
+        <div class="alert alert-success py-2">
+          Включена: при входе код приходит на {{ profile.user.email }}.
+        </div>
+        <form method="post" novalidate>
+          {% csrf_token %}
+          {{ email_form.non_field_errors }}
+          <div class="mb-2">
+            <label class="form-label" for="{{ email_form.password.id_for_label }}">{{ email_form.password.label }}</label>
+            {{ email_form.password }}
+            {{ email_form.password.errors }}
+          </div>
+          <button class="btn btn-outline-danger" type="submit" name="email_2fa_disable" value="1">
+            Отключить 2FA по почте
+          </button>
+        </form>
+      {% else %}
+        <p class="text-muted small">При входе можно будет ввести код из письма вместо приложения.</p>
+        <form method="post">
+          {% csrf_token %}
+          <button class="btn btn-outline-success" type="submit" name="email_2fa_enable" value="1">
+            Включить 2FA по почте
+          </button>
+        </form>
+      {% endif %}
+
       <p class="small mt-3 mb-0"><a href="{% url 'account' %}">Назад в аккаунт</a></p>
     </div>
   </div>

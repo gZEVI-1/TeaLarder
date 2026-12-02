@@ -201,6 +201,10 @@ class Profile(models.Model):
         help_text="Демо-аккаунт: запись запрещена, данные обезличены.",
     )
     email_verified_at = models.DateTimeField(null=True, blank=True)
+    email_2fa_enabled = models.BooleanField(
+        default=False,
+        help_text="Второй фактор: одноразовый код на e-mail.",
+    )
     totp_secret = models.CharField(max_length=64, blank=True)
     totp_enabled = models.BooleanField(default=False)
     recovery_hashes = models.JSONField(default=list, blank=True)
@@ -262,6 +266,7 @@ class EmailCode(models.Model):
         ("verify", "Подтверждение e-mail"),
         ("reset", "Сброс пароля"),
         ("login", "Вход по коду"),
+        ("2fa", "Второй фактор"),
         ("change", "Смена e-mail"),
     )
 

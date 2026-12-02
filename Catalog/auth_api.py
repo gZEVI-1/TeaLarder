@@ -73,6 +73,7 @@ def user_payload(user) -> dict:
         "is_demo": profile.is_demo,
         "email_verified": profile.email_verified_at is not None,
         "totp_enabled": profile.totp_enabled,
+        "email_2fa_enabled": profile.email_2fa_enabled,
     }
 
 
@@ -82,6 +83,28 @@ def _bad_email(value: str) -> str | None:
     except ValidationError:
         return "Некорректный e-mail."
     return None
+
+
+def _verification_payload(user) -> dict:
+    return {
+        "email_verification_required": True,
+        "email": user.email,
+        "detail": "Подтвердите e-mail. Код отправлен на почту.",
+    }
+
+
+def _two_factor_payload(user, profile, request) -> dict:
+    email_sent = False
+    if profile.email_2fa_enabled and not code_resend_too_soon(user.email, "2fa"):
+        issue_email_code(user.email, "2fa", user=user, ip=_ip(request))
+        email_sent = True
+    return {
+        "two_factor_required": True,
+        "challenge": sign_payload({"uid": user.pk, "purpose": "2fa"}),
+        "totp": profile.totp_enabled,
+        "email_2fa": profile.email_2fa_enabled,
+        "email_sent": email_sent,
+    }
 
 
 class MetaView(APIView):
@@ -119,6 +142,8 @@ class RegisterView(APIView):
         email = normalize_email(request.data.get("email"))
         password = request.data.get("password") or ""
         display_name = (request.data.get("display_name") or "").strip()[:80]
+        if not display_name:
+            display_name = email.split("@", 1)[0][:80]
 
         error = _bad_email(email)
         if error:
@@ -137,17 +162,15 @@ class RegisterView(APIView):
             username=email, email=email, password=password
         )
         profile = profile_for(user)
-        if display_name:
-            profile.display_name = display_name
-            profile.save(update_fields=["display_name", "updated_at"])
+        profile.display_name = display_name
+        profile.save(update_fields=["display_name", "updated_at"])
 
         issue_email_code(email, "verify", user=user, ip=_ip(request))
-        token = issue_token(user, name="desktop")
         return Response(
             {
-                "token": token,
                 "user": user_payload(user),
                 "verification_sent": True,
+                "email": email,
             },
             status=status.HTTP_201_CREATED,
         )
@@ -176,13 +199,13 @@ class LoginView(APIView):
         clear_login_failures(throttle_key)
 
         profile = profile_for(user)
-        if profile.totp_enabled:
-            return Response(
-                {
-                    "two_factor_required": True,
-                    "challenge": sign_payload({"uid": user.pk, "purpose": "2fa"}),
-                }
-            )
+        if profile.email_verified_at is None and not user.is_superuser:
+            if not code_resend_too_soon(user.email, "verify"):
+                issue_email_code(user.email, "verify", user=user, ip=_ip(request))
+            return Response(_verification_payload(user))
+
+        if profile.totp_enabled or profile.email_2fa_enabled:
+            return Response(_two_factor_payload(user, profile, request))
 
         return Response({"token": issue_token(user), "user": user_payload(user)})
 
@@ -204,14 +227,23 @@ class Login2FAView(APIView):
 
         code = str(request.data.get("code") or "")
         profile = profile_for(user)
+        if profile.email_verified_at is None and not user.is_superuser:
+            return Response(_verification_payload(user))
+
         matched = verify_totp(profile.totp_secret, code) or consume_recovery_code(
             profile, code
         )
+        email_record = None
+        if not matched and profile.email_2fa_enabled:
+            email_record = verify_email_code(user.email, "2fa", code)
+            matched = email_record is not None
         if not matched:
             return Response(
                 {"detail": "Неверный код."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if email_record is not None:
+            email_record.delete()
         return Response({"token": issue_token(user), "user": user_payload(user)})
 
 
@@ -268,7 +300,13 @@ class EmailCodeVerifyView(APIView):
             profile.email_verified_at = timezone.now()
             profile.save(update_fields=["email_verified_at", "updated_at"])
             record.delete()
-            return Response({"verified": True, "user": user_payload(user)})
+            return Response(
+                {
+                    "verified": True,
+                    "token": issue_token(user),
+                    "user": user_payload(user),
+                }
+            )
 
         if purpose == "reset":
             record.delete()
@@ -277,7 +315,14 @@ class EmailCodeVerifyView(APIView):
             )
 
         if purpose == "login":
+            if profile.email_verified_at is None:
+                profile.email_verified_at = timezone.now()
+                profile.save(
+                    update_fields=["email_verified_at", "updated_at"]
+                )
             record.delete()
+            if profile.totp_enabled or profile.email_2fa_enabled:
+                return Response(_two_factor_payload(user, profile, request))
             return Response({"token": issue_token(user), "user": user_payload(user)})
 
         return Response({"verified": True})
@@ -392,7 +437,6 @@ class TwoFactorConfirmView(APIView):
 
 class TwoFactorDisableView(APIView):
     permission_classes = [IsAuthenticated]
-
     def post(self, request):
         profile = profile_for(request.user)
         if not profile.totp_enabled:
@@ -419,6 +463,31 @@ class TwoFactorDisableView(APIView):
             ]
         )
         return Response({"detail": "2FA отключена."})
+
+
+class EmailTwoFactorView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        profile = profile_for(request.user)
+        action = (request.data.get("action") or "").strip()
+        if action == "enable":
+            if profile.email_verified_at is None:
+                return Response(
+                    {"detail": "Сначала подтвердите e-mail."}, status=400
+                )
+            profile.email_2fa_enabled = True
+            profile.save(update_fields=["email_2fa_enabled", "updated_at"])
+            return Response({"email_2fa_enabled": True})
+        if action == "disable":
+            if not request.user.check_password(
+                request.data.get("password") or ""
+            ):
+                return Response({"detail": "Неверный пароль."}, status=400)
+            profile.email_2fa_enabled = False
+            profile.save(update_fields=["email_2fa_enabled", "updated_at"])
+            return Response({"email_2fa_enabled": False})
+        return Response({"detail": "Неизвестное действие."}, status=400)
 
 
 class GoogleStartView(APIView):
