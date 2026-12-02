@@ -141,6 +141,7 @@ class PublicShowcaseTests(TestCase):
         self.client.force_login(self.owner)
         response = self.client.get(f"/u/{self.owner.profile.public_id}/")
         self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Аккаунт")
 
     def test_catalog_groups_are_scoped_to_owner(self):
         base = f"/u/{self.owner.profile.public_id}/catalog/"

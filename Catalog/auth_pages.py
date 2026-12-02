@@ -71,7 +71,7 @@ def _after_login_url(user, next_url: str) -> str:
 
 def login_view(request):
     if request.user.is_authenticated:
-        return redirect(_profile_page_url())
+        return redirect(_showcase_url(request.user))
 
     form = LoginForm(request.POST or None)
     two_factor_form = None

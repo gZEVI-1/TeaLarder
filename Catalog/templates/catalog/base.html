@@ -977,7 +977,7 @@
           </a>
         </li>
         {% endif %}
-        {% if not public_profile %}
+        {% if not public_profile or request.user == public_profile.user %}
         <li class="nav-item">
           <a class="nav-link" href="{% if user.is_authenticated %}{% url 'account' %}{% else %}{% url 'login' %}{% endif %}">
             <svg class="icon icon-sm"><use href="#i-pencil"/></svg>{% if user.is_authenticated %}Аккаунт{% else %}Войти{% endif %}
