@@ -516,11 +516,11 @@ def _visible_teas(user):
         if not user.is_authenticated:
             return queryset.none()
         return queryset.filter(owner=user)
-    if user.is_superuser:
-        return queryset
     if settings.DEPLOYMENT_MODE == "local":
-        # Локальный режим — одна коллекция на машине; аккаунт здесь только
-        # для переноса данных, а не для разделения.
+        # Локальная установка — одна коллекция на машине; отдельные аккаунты
+        # здесь нужны для переноса, а не для разделения.
+        return queryset
+    if user.is_superuser:
         return queryset
     if not user.is_authenticated:
         return queryset

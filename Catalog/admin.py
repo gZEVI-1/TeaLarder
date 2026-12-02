@@ -102,14 +102,18 @@ class TeaAdmin(admin.ModelAdmin):
 
     def get_queryset(self, request):
         queryset = super().get_queryset(request)
+        if settings.DEPLOYMENT_MODE == "cloud":
+            # В облаке админка тоже не показывает чужие каталоги, даже
+            # суперпользователю: иначе все аккаунты смешиваются в одном списке.
+            return queryset.filter(owner=request.user)
         if request.user.is_superuser or settings.DEPLOYMENT_MODE == "local":
             return queryset
-        if settings.DEPLOYMENT_MODE == "cloud":
-            return queryset.filter(owner=request.user)
         return queryset.filter(Q(owner=request.user) | Q(owner__isnull=True))
 
     def save_model(self, request, obj, form, change):
-        if obj.owner_id is None and not request.user.is_superuser:
+        if obj.owner_id is None and (
+            settings.DEPLOYMENT_MODE == "cloud" or not request.user.is_superuser
+        ):
             obj.owner = request.user
         super().save_model(request, obj, form, change)
 
