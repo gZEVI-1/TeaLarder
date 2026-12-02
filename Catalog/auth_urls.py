@@ -52,6 +52,11 @@ urlpatterns = [
         name="api-google-callback",
     ),
     path(
+        "auth/google/desktop/",
+        auth_api.GoogleDesktopExchangeView.as_view(),
+        name="api-google-desktop",
+    ),
+    path(
         "import/teas/",
         auth_api.ImportTeaView.as_view(),
         name="api-import-tea",

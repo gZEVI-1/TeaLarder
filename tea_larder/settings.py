@@ -63,6 +63,11 @@ GOOGLE_REDIRECT_URI = os.getenv(
     "GOOGLE_REDIRECT_URI", f"{SITE_URL}/accounts/google/callback/"
 ).strip()
 
+# Отдельный OAuth-клиент типа Web application. Клиент типа Desktop
+# принимает только loopback-redirect, поэтому для сайта нужен свой.
+GOOGLE_WEB_CLIENT_ID = os.getenv("GOOGLE_WEB_CLIENT_ID", "").strip()
+GOOGLE_WEB_CLIENT_SECRET = os.getenv("GOOGLE_WEB_CLIENT_SECRET", "").strip()
+
 AUTHENTICATION_BACKENDS = [
     "Catalog.auth.EmailBackend",
     "django.contrib.auth.backends.ModelBackend",

@@ -1,7 +1,7 @@
 """HTTP-представления аккаунтов и аутентификации (этап 7.2)."""
 
 import logging
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 import requests
 from django import forms
@@ -91,8 +91,13 @@ class MetaView(APIView):
                 "mode": settings.DEPLOYMENT_MODE,
                 "registration_open": settings.REGISTRATION_OPEN,
                 "google_enabled": bool(
+                    settings.GOOGLE_WEB_CLIENT_ID
+                    and settings.GOOGLE_WEB_CLIENT_SECRET
+                ),
+                "google_desktop_enabled": bool(
                     settings.GOOGLE_CLIENT_ID and settings.GOOGLE_CLIENT_SECRET
                 ),
+                "google_client_id": settings.GOOGLE_CLIENT_ID,
                 "public_base": settings.SITE_URL,
                 "version": "7.0",
             }
@@ -416,9 +421,11 @@ class GoogleStartView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request):
-        if not (settings.GOOGLE_CLIENT_ID and settings.GOOGLE_CLIENT_SECRET):
+        if not (
+            settings.GOOGLE_WEB_CLIENT_ID and settings.GOOGLE_WEB_CLIENT_SECRET
+        ):
             return Response(
-                {"detail": "Вход через Google не настроен."},
+                {"detail": "Вход через Google для сайта не настроен."},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         state = sign_payload(
@@ -427,17 +434,8 @@ class GoogleStartView(APIView):
                 "format": request.GET.get("format") or "",
             }
         )
-        desktop_port = request.GET.get("desktop_port", "")
-        if desktop_port.isdigit() and 1024 <= int(desktop_port) <= 65535:
-            state = sign_payload(
-                {
-                    "next": "/",
-                    "format": "json",
-                    "desktop_port": int(desktop_port),
-                }
-            )
         params = {
-            "client_id": settings.GOOGLE_CLIENT_ID,
+            "client_id": settings.GOOGLE_WEB_CLIENT_ID,
             "redirect_uri": settings.GOOGLE_REDIRECT_URI,
             "response_type": "code",
             "scope": "openid email profile",
@@ -455,9 +453,11 @@ class GoogleCallbackView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request):
-        if not (settings.GOOGLE_CLIENT_ID and settings.GOOGLE_CLIENT_SECRET):
+        if not (
+            settings.GOOGLE_WEB_CLIENT_ID and settings.GOOGLE_WEB_CLIENT_SECRET
+        ):
             return Response(
-                {"detail": "Вход через Google не настроен."},
+                {"detail": "Вход через Google для сайта не настроен."},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         if request.GET.get("error"):
@@ -474,8 +474,8 @@ class GoogleCallbackView(APIView):
                 "https://oauth2.googleapis.com/token",
                 data={
                     "code": code,
-                    "client_id": settings.GOOGLE_CLIENT_ID,
-                    "client_secret": settings.GOOGLE_CLIENT_SECRET,
+                    "client_id": settings.GOOGLE_WEB_CLIENT_ID,
+                    "client_secret": settings.GOOGLE_WEB_CLIENT_SECRET,
                     "redirect_uri": settings.GOOGLE_REDIRECT_URI,
                     "grant_type": "authorization_code",
                 },
@@ -513,20 +513,92 @@ class GoogleCallbackView(APIView):
             profile.save(update_fields=["email_verified_at", "updated_at"])
 
         django_login(request, user, backend="Catalog.auth.EmailBackend")
-        desktop_port = state.get("desktop_port")
-        if isinstance(desktop_port, int):
-            from urllib.parse import quote
-
-            token = issue_token(user, name="desktop-google")
-            return HttpResponseRedirect(
-                f"http://127.0.0.1:{desktop_port}/?token={quote(token)}"
-            )
         if state.get("format") == "json":
             return Response(
                 {"token": issue_token(user), "user": user_payload(user)}
             )
         destination = state.get("next") or "/"
         return HttpResponseRedirect(destination)
+
+
+class GoogleDesktopExchangeView(APIView):
+    """Обмен loopback-кода Desktop-клиента на токен Tea Larder.
+
+    Секрет Google остаётся на сервере; десктоп присылает только код и
+    redirect_uri, который был использован в браузере.
+    """
+
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        if not (settings.GOOGLE_CLIENT_ID and settings.GOOGLE_CLIENT_SECRET):
+            return Response(
+                {"detail": "Google для десктопа не настроен."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        code = (request.data.get("code") or "").strip()
+        redirect_uri = (request.data.get("redirect_uri") or "").strip()
+        parsed = urlparse(redirect_uri)
+        if (
+            not code
+            or parsed.scheme != "http"
+            or parsed.hostname != "127.0.0.1"
+            or not parsed.port
+            or not (1024 <= parsed.port <= 65535)
+        ):
+            return Response(
+                {"detail": "Некорректный код или redirect_uri."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            token_response = requests.post(
+                "https://oauth2.googleapis.com/token",
+                data={
+                    "code": code,
+                    "client_id": settings.GOOGLE_CLIENT_ID,
+                    "client_secret": settings.GOOGLE_CLIENT_SECRET,
+                    "redirect_uri": redirect_uri,
+                    "grant_type": "authorization_code",
+                },
+                timeout=10,
+            )
+            token_response.raise_for_status()
+            access_token = token_response.json()["access_token"]
+            info_response = requests.get(
+                "https://www.googleapis.com/oauth2/v3/userinfo",
+                headers={"Authorization": f"Bearer {access_token}"},
+                timeout=10,
+            )
+            info_response.raise_for_status()
+            info = info_response.json()
+        except Exception:  # noqa: BLE001 — внешний провайдер
+            LOGGER.exception("Ошибка обмена loopback-кода Google")
+            return Response(
+                {"detail": "Не удалось проверить аккаунт Google."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        email = normalize_email(info.get("email"))
+        if not email or not info.get("email_verified"):
+            return Response(
+                {"detail": "Google не подтвердил e-mail."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user = User.objects.filter(email__iexact=email).first()
+        if user is None:
+            user = User.objects.create_user(username=email, email=email)
+            user.set_unusable_password()
+            user.save(update_fields=["password"])
+        profile = profile_for(user)
+        if profile.email_verified_at is None:
+            profile.email_verified_at = timezone.now()
+            profile.save(update_fields=["email_verified_at", "updated_at"])
+
+        return Response(
+            {"token": issue_token(user, name="desktop-google"), "user": user_payload(user)}
+        )
 
 
 class ImportTeaView(APIView):

@@ -305,8 +305,8 @@ class AuthApiTests(APITestCase):
         self.assertEqual(response.status_code, 503)
 
     @override_settings(
-        GOOGLE_CLIENT_ID="test-client",
-        GOOGLE_CLIENT_SECRET="test-secret",
+        GOOGLE_WEB_CLIENT_ID="test-web-client",
+        GOOGLE_WEB_CLIENT_SECRET="test-web-secret",
         GOOGLE_REDIRECT_URI="http://testserver/accounts/google/callback/",
     )
     def test_google_callback_creates_and_logs_in_user(self):
@@ -353,8 +353,8 @@ class AuthApiTests(APITestCase):
         state = sign_payload({"next": "/", "format": "json"})
 
         with override_settings(
-            GOOGLE_CLIENT_ID="test-client",
-            GOOGLE_CLIENT_SECRET="test-secret",
+            GOOGLE_WEB_CLIENT_ID="test-web-client",
+            GOOGLE_WEB_CLIENT_SECRET="test-web-secret",
             GOOGLE_REDIRECT_URI="http://testserver/accounts/google/callback/",
         ), patch(
             "Catalog.auth_api.requests.post", return_value=token_response
@@ -368,17 +368,10 @@ class AuthApiTests(APITestCase):
         self.assertIn("detail", response.data)
 
     @override_settings(
-        GOOGLE_CLIENT_ID="test-client",
-        GOOGLE_CLIENT_SECRET="test-secret",
-        GOOGLE_REDIRECT_URI="http://testserver/accounts/google/callback/",
+        GOOGLE_CLIENT_ID="desktop-client",
+        GOOGLE_CLIENT_SECRET="desktop-secret",
     )
-    def test_google_desktop_callback_returns_loopback_token(self):
-        start = self.client.get(
-            "/api/auth/google/?format=json&desktop_port=49152"
-        )
-        self.assertEqual(start.status_code, 200)
-        state = parse_qs(urlparse(start.data["url"]).query)["state"][0]
-
+    def test_google_desktop_exchange_returns_token(self):
         token_response = Mock()
         token_response.raise_for_status = Mock()
         token_response.json = Mock(return_value={"access_token": "access"})
@@ -394,17 +387,31 @@ class AuthApiTests(APITestCase):
         with patch(
             "Catalog.auth_api.requests.post", return_value=token_response
         ), patch("Catalog.auth_api.requests.get", return_value=info_response):
-            callback = self.client.get(
-                "/api/auth/google/callback/",
-                {"code": "abc", "state": state},
+            response = self.client.post(
+                "/api/auth/google/desktop/",
+                {
+                    "code": "abc",
+                    "redirect_uri": "http://127.0.0.1:49152/",
+                },
+                format="json",
             )
 
-        self.assertEqual(callback.status_code, 302)
-        self.assertTrue(
-            callback["Location"].startswith(
-                "http://127.0.0.1:49152/?token=tl_"
-            )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("token", response.data)
+        user = User.objects.get(email="desktop-google@example.com")
+        self.assertIsNotNone(user.profile.email_verified_at)
+
+    @override_settings(
+        GOOGLE_CLIENT_ID="desktop-client",
+        GOOGLE_CLIENT_SECRET="desktop-secret",
+    )
+    def test_google_desktop_exchange_rejects_bad_redirect(self):
+        response = self.client.post(
+            "/api/auth/google/desktop/",
+            {"code": "abc", "redirect_uri": "https://evil.example/"},
+            format="json",
         )
+        self.assertEqual(response.status_code, 400)
 
     def test_invalid_token_is_rejected(self):
         self.client.credentials(HTTP_AUTHORIZATION="Token tl_invalid")

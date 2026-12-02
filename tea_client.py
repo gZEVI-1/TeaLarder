@@ -18,7 +18,7 @@ import webbrowser
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urljoin, urlparse
+from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 
 import customtkinter as ctk
 import requests
@@ -222,6 +222,13 @@ class AuthClient:
 
     def meta(self) -> dict:
         return self._request("GET", "/api/meta/")
+
+    def exchange_google_desktop(self, code: str, redirect_uri: str) -> dict:
+        return self._request(
+            "POST",
+            "/api/auth/google/desktop/",
+            json={"code": code, "redirect_uri": redirect_uri},
+        )
 
     def login(self, email: str, password: str) -> dict:
         return self._request(
@@ -457,7 +464,9 @@ class AuthWindow(ctk.CTkToplevel):
         self.challenge: str | None = None
         self.google_enabled = False
         try:
-            self.google_enabled = bool(client.meta().get("google_enabled"))
+            self.google_enabled = bool(
+                client.meta().get("google_desktop_enabled")
+            )
         except AuthError:
             pass
 
@@ -676,8 +685,10 @@ class AuthWindow(ctk.CTkToplevel):
 
 class _GoogleCallbackHandler(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802 — API BaseHTTPRequestHandler
-        token = parse_qs(urlparse(self.path).query).get("token", [None])[0]
-        self.server.token_queue.put(token)
+        params = parse_qs(urlparse(self.path).query)
+        code = params.get("code", [None])[0]
+        error = params.get("error", [None])[0]
+        self.server.result_queue.put((code, error))
         body = (
             "<!doctype html><meta charset='utf-8'>"
             "<h2>Tea Larder</h2><p>Вход через Google завершён. "
@@ -700,8 +711,9 @@ class GoogleLoginWindow(ctk.CTkToplevel):
         self.result: dict | None = None
         self._server = None
         self._queue: queue.Queue = queue.Queue()
+        self._redirect_uri = ""
         self.title("Tea Larder — Google")
-        self.geometry("420x220")
+        self.geometry("440x240")
         self.resizable(False, False)
         self.configure(fg_color=COLOR_BG)
 
@@ -716,19 +728,48 @@ class GoogleLoginWindow(ctk.CTkToplevel):
             text="Открываем браузер… Завершите вход и вернитесь сюда.",
             font=(FONT, 10),
             text_color=COLOR_MUTED,
-            wraplength=370,
+            wraplength=390,
             justify="left",
         )
         self.status.pack(anchor="w", padx=24, pady=(0, 12))
 
+        try:
+            meta = client.meta()
+        except AuthError as exc:
+            self.status.configure(text=str(exc), text_color=COLOR_DANGER)
+            return
+        if not meta.get("google_desktop_enabled"):
+            self.status.configure(
+                text="Google для десктопа не настроен на сервере.",
+                text_color=COLOR_DANGER,
+            )
+            return
+        client_id = meta.get("google_client_id")
+        if not client_id:
+            self.status.configure(
+                text="Сервер не вернул client_id Google.",
+                text_color=COLOR_DANGER,
+            )
+            return
+
         server = ThreadingHTTPServer(("127.0.0.1", 0), _GoogleCallbackHandler)
         server.daemon_threads = True
-        server.token_queue = self._queue
+        server.result_queue = self._queue
         self._server = server
         threading.Thread(target=server.serve_forever, daemon=True).start()
         port = server.server_address[1]
+        self._redirect_uri = f"http://127.0.0.1:{port}/"
+        params = {
+            "client_id": client_id,
+            "redirect_uri": self._redirect_uri,
+            "response_type": "code",
+            "scope": "openid email profile",
+            "access_type": "online",
+            "prompt": "select_account",
+        }
         webbrowser.open(
-            f"{client.base_url}/accounts/google/?desktop_port={port}"
+            "https://accounts.google.com/o/oauth2/v2/auth?"
+            + urlencode(params)
         )
         self.after(250, self._poll)
 
@@ -738,22 +779,24 @@ class GoogleLoginWindow(ctk.CTkToplevel):
 
     def _poll(self):
         try:
-            token = self._queue.get_nowait()
+            code, error = self._queue.get_nowait()
         except queue.Empty:
             self.after(250, self._poll)
             return
-        if not token:
+        if error or not code:
             self.status.configure(
-                text="Google не вернул токен. Попробуйте ещё раз.",
+                text="Google не вернул код. Попробуйте ещё раз.",
                 text_color=COLOR_DANGER,
             )
             return
         try:
-            user = self.client.me(token)
+            data = self.client.exchange_google_desktop(
+                code, self._redirect_uri
+            )
         except AuthError as exc:
             self.status.configure(text=str(exc), text_color=COLOR_DANGER)
             return
-        self.result = {"token": token, "user": user}
+        self.result = {"token": data.get("token"), "user": data.get("user")}
         self._close()
 
     def _close(self):

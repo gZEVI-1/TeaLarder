@@ -120,7 +120,8 @@ def login_view(request):
             "two_factor_form": two_factor_form,
             "next": next_url,
             "google_enabled": bool(
-                settings.GOOGLE_CLIENT_ID and settings.GOOGLE_CLIENT_SECRET
+                settings.GOOGLE_WEB_CLIENT_ID
+                and settings.GOOGLE_WEB_CLIENT_SECRET
             ),
         },
     )
@@ -157,7 +158,8 @@ def register_view(request):
         {
             "form": form,
             "google_enabled": bool(
-                settings.GOOGLE_CLIENT_ID and settings.GOOGLE_CLIENT_SECRET
+                settings.GOOGLE_WEB_CLIENT_ID
+                and settings.GOOGLE_WEB_CLIENT_SECRET
             ),
         },
     )
