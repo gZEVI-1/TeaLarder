@@ -13,7 +13,7 @@
 - `tea-larder.ru` по WHOIS **свободен**, DNS-записей нет. Свой домен
   `noreply@account.tea-larder.ru` потребует регистрации и SPF/DKIM.
 - Google: данный `client_id` — Desktop-клиент, он уже используется десктопом
-  через loopback. Для сайта нужен отдельный Web application client.
+  через loopback. Для сайта создан отдельный Web application client.
 
 ## 1.1. Gmail SMTP (выбранный вариант)
 
@@ -174,26 +174,27 @@ DEFAULT_FROM_EMAIL=Tea Larder <noreply@account.tea-larder.ru>
 
 Данный `client_id` — **Desktop**-клиент: он принимает loopback
 `http://127.0.0.1:<port>/`, и десктоп уже ходит через
-`/api/auth/google/desktop/`. Для сайта нужен отдельный клиент типа
+`/api/auth/google/desktop/`. Для сайта создан отдельный клиент типа
 **Web application**:
 
 - Authorized redirect URI: `https://tea-larder.duckdns.org/accounts/google/callback/`
 - Authorized JavaScript origin: `https://tea-larder.duckdns.org`
 
-После создания Web-клиента добавить в `.env`:
+Он прописан в прод-`.env`:
 
 ```dotenv
-GOOGLE_WEB_CLIENT_ID=...
+GOOGLE_WEB_CLIENT_ID=683941559652-q5tk94u9k1smqamoktrkoqc5n6o22cqg.apps.googleusercontent.com
 GOOGLE_WEB_CLIENT_SECRET=...
 GOOGLE_REDIRECT_URI=https://tea-larder.duckdns.org/accounts/google/callback/
 ```
 
-Текущий Desktop-клиент уже прописан:
+Текущий Desktop-клиент тоже прописан:
 
 ```dotenv
 GOOGLE_CLIENT_ID=683941559652-1sap80l9rbtl1cnermqoblf1ib5tslsu.apps.googleusercontent.com
 GOOGLE_CLIENT_SECRET=...
 ```
 
-Без `GOOGLE_WEB_*` кнопка Google на сайте скрыта, а `/api/auth/google/`
-отвечает 503; десктопный вход при этом работает.
+Проверка: `/api/meta/` отдаёт `google_enabled=true` и
+`google_desktop_enabled=true`; на `/accounts/login/` есть кнопка
+«Войти через Google».
