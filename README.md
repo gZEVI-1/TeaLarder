@@ -92,7 +92,20 @@ SITE_URL=http://127.0.0.1:8000
 
 TEA_API_USER=admin
 TEA_API_PASSWORD=your-password
+
+# Почта: Gmail SMTP (app password, не обычный пароль)
+EMAIL_HOST=smtp.gmail.com
+EMAIL_PORT=587
+EMAIL_HOST_USER=your-account@gmail.com
+EMAIL_HOST_PASSWORD=xxxxxxxxxxxxxxxx
+EMAIL_USE_TLS=True
+EMAIL_USE_SSL=False
+DEFAULT_FROM_EMAIL=Tea Larder <your-account@gmail.com>
 ```
+
+`EMAIL_HOST_PASSWORD` — 16-символьный пароль приложения Google; без
+двухэтапной аутентификации он недоступен. Подробности —
+[`docs/Instructions/mail-setup.md`](docs/Instructions/mail-setup.md).
 
 Подготовьте базу и загрузите примеры:
 

@@ -4,21 +4,51 @@
 
 ## 1. Текущее состояние
 
-- `tea-larder.ru` по WHOIS **свободен**, DNS-записей нет. Пока домен не
-  зарегистрирован и не делегирован, внешние письма с
-  `noreply@account.tea-larder.ru` не доставляются: Gmail требует SPF или
-  DKIM, а для них нужны TXT-записи домена.
-- Postfix и OpenDKIM **установлены и настроены** на `debian`:
-  `myhostname=mail.account.tea-larder.ru`, `myorigin=account.tea-larder.ru`,
-  локальная доставка работает, DKIM-подпись добавляется.
-- Django отправляет через `127.0.0.1:25`; `DEFAULT_FROM_EMAIL` —
-  `Tea Larder <noreply@account.tea-larder.ru>`. Локальная доставка проверена:
-  `status=sent (delivered to mailbox)`.
-- Внешняя отправка на Gmail пока отклоняется:
-  `550 5.7.26 ... DKIM = did not pass; SPF ... = did not pass` — это ожидаемо
-  без DNS-записей домена.
+- Выбран бесплатный вариант **Gmail SMTP**: аккаунт `tealarder.acc@gmail.com`,
+  пароль приложения, `smtp.gmail.com:587`, TLS. Django отправляет письма,
+  проверка `send_mail` вернула `1`.
+- `DEFAULT_FROM_EMAIL=Tea Larder <tealarder.acc@gmail.com>`.
+- Postfix и OpenDKIM остаются установленными на будущее для своего домена,
+  но Django их сейчас не использует.
+- `tea-larder.ru` по WHOIS **свободен**, DNS-записей нет. Свой домен
+  `noreply@account.tea-larder.ru` потребует регистрации и SPF/DKIM.
 - Google: данный `client_id` — Desktop-клиент, он уже используется десктопом
   через loopback. Для сайта нужен отдельный Web application client.
+
+## 1.1. Gmail SMTP (выбранный вариант)
+
+В `/home/gzevi/tealarder/.env`:
+
+```dotenv
+EMAIL_HOST=smtp.gmail.com
+EMAIL_PORT=587
+EMAIL_HOST_USER=tealarder.acc@gmail.com
+EMAIL_HOST_PASSWORD=<16-символьный app password без пробелов>
+EMAIL_USE_TLS=True
+EMAIL_USE_SSL=False
+DEFAULT_FROM_EMAIL=Tea Larder <tealarder.acc@gmail.com>
+```
+
+Пароль приложения создаётся в Google Account → Security → 2-Step Verification
+→ App passwords. Обычный пароль Gmail не подходит. После изменения `.env`:
+
+```bash
+cd /home/gzevi/tealarder
+.venv/bin/python manage.py check
+PID=$(pgrep -o gunicorn); kill -HUP "$PID"
+```
+
+Проверка:
+
+```bash
+.venv/bin/python - <<'PY'
+import os, django
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tea_larder.settings")
+django.setup()
+from django.core.mail import send_mail
+print(send_mail("test", "test", None, ["tealarder.acc@gmail.com"]))
+PY
+```
 
 ## 2. Что нужно от домена
 
