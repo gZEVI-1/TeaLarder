@@ -6,11 +6,26 @@
 - `tealarder-1.0.0-server.zip` — сервер Django + шаблоны + статика, без desktop-клиентов.
 - `tealarder-desktop-1.0.0.zip` — desktop_table.py и desktop_showcase.py + общие модули.
 - `Dockerfile`, `docker-compose.yml` — серверная установка.
+- `tealarder-1.0.0-docker.tar` — готовый образ (`docker load`).
 - `SHA256SUMS.txt` — контрольные суммы.
 
 ## Запуск
 
-Сервер из исходников:
+Docker:
+
+```bash
+docker load -i tealarder-1.0.0-docker.tar
+docker run -d --name tealarder -p 8000:8000   -v tealarder_data:/data   -e SECRET_KEY=CHANGE-ME -e DEBUG=False   -e ALLOWED_HOSTS=localhost,127.0.0.1   -e DEPLOYMENT_MODE=cloud -e SITE_URL=http://localhost:8000   tealarder:1.0.0
+```
+
+Или из исходников:
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+```
+
+Сервер без Docker:
 
 ```bash
 python -m venv .venv
