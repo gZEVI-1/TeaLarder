@@ -41,6 +41,7 @@ from .auth_forms import (
     VerifyForm,
 )
 from .models import Profile
+from .qr import qr_data_uri
 
 User = get_user_model()
 
@@ -303,6 +304,11 @@ def two_factor_view(request):
                     return redirect(reverse("account"))
                 disable_form.add_error("code", "Неверный код.")
 
+    uri = (
+        totp_uri(profile.totp_secret, request.user.email or request.user.username)
+        if not profile.totp_enabled
+        else ""
+    )
     return render(
         request,
         "accounts/two_factor.html",
@@ -311,11 +317,8 @@ def two_factor_view(request):
             "confirm_form": confirm_form,
             "disable_form": disable_form,
             "secret": profile.totp_secret if not profile.totp_enabled else "",
-            "uri": (
-                totp_uri(profile.totp_secret, request.user.email or request.user.username)
-                if not profile.totp_enabled
-                else ""
-            ),
+            "uri": uri,
+            "qr": qr_data_uri(uri) if uri else "",
             "recovery_codes": recovery_codes,
         },
     )

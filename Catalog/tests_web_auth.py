@@ -93,6 +93,7 @@ class WebAuthTests(TestCase):
         self.assertEqual(page.status_code, 200)
         secret = page.context["secret"]
         self.assertTrue(secret)
+        self.assertTrue(page.context["qr"].startswith("data:image/png;base64,"))
 
         response = self.client.post(
             "/accounts/2fa/", {"code": totp_now(secret)}

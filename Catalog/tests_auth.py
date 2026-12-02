@@ -238,6 +238,7 @@ class AuthApiTests(APITestCase):
         self.assertEqual(setup.status_code, 200)
         secret = setup.data["secret"]
         self.assertTrue(setup.data["uri"].startswith("otpauth://totp/"))
+        self.assertTrue(setup.data["qr"].startswith("data:image/png;base64,"))
 
         confirm = self.client.post(
             "/api/auth/2fa/confirm/",

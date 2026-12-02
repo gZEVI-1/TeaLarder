@@ -15,8 +15,13 @@
 {% endfor %}</pre>
         <a class="btn btn-success" href="{% url 'account' %}">Готово</a>
       {% elif not profile.totp_enabled %}
-        <div class="mb-3">
-          <div class="form-text">Секрет для приложения:</div>
+        <div class="mb-3 text-center">
+          {% if qr %}
+            <img src="{{ qr }}" width="220" height="220"
+                 alt="QR-код для приложения-аутентификатора"
+                 class="rounded-3 border p-2 bg-white">
+          {% endif %}
+          <div class="form-text mt-2">Секрет для приложения:</div>
           <code class="fs-5">{{ secret }}</code>
           <div class="form-text mt-2">Ссылка для ручного добавления:</div>
           <code class="small d-block text-break">{{ uri }}</code>

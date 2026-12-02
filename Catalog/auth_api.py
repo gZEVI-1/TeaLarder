@@ -48,6 +48,7 @@ from .auth import (
     verify_totp,
 )
 from .models import ApiToken, EmailCode, Tea, TeaImage
+from .qr import qr_data_uri
 from .serializers import TeaImportSerializer
 
 LOGGER = logging.getLogger(__name__)
@@ -357,10 +358,12 @@ class TwoFactorSetupView(APIView):
         secret = generate_totp_secret()
         profile.totp_secret = secret
         profile.save(update_fields=["totp_secret", "updated_at"])
+        uri = totp_uri(secret, request.user.email or request.user.username)
         return Response(
             {
                 "secret": secret,
-                "uri": totp_uri(secret, request.user.email or request.user.username),
+                "uri": uri,
+                "qr": qr_data_uri(uri),
             }
         )
 

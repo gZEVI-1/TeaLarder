@@ -13,6 +13,7 @@ dependencies = [
     "requests>=2.31",
     "python-dotenv",
     "keyring>=25.0",
+    "qrcode>=8.0",
 ]
 [tool.setuptools]
 packages=["tea_larder"]

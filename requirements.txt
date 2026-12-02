@@ -15,6 +15,7 @@ django-cors-headers==4.9.0
 Pillow==12.3.0
 python-dotenv==1.2.3
 requests==2.34.2
+qrcode==8.2
 
 # WSGI-сервер для продакшена (только Linux/macOS).
 gunicorn==27.0.1

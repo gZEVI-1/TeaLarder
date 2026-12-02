@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import base64
+import io
 import json
 import os
 import queue
@@ -24,6 +26,7 @@ import customtkinter as ctk
 import requests
 import tkinter as tk
 from dotenv import load_dotenv
+from PIL import Image
 from tkinter import messagebox
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
@@ -825,7 +828,7 @@ class TwoFactorSetupWindow(ctk.CTkToplevel):
         self.client = client
         self.token = token
         self.title("Tea Larder — 2FA")
-        self.geometry("520x520")
+        self.geometry("520x720")
         self.resizable(False, False)
         self.configure(fg_color=COLOR_BG)
 
@@ -856,6 +859,21 @@ class TwoFactorSetupWindow(ctk.CTkToplevel):
             return
         self._failed = False
         self.secret = data.get("secret", "")
+
+        qr_uri = data.get("qr") or ""
+        if qr_uri.startswith("data:image/png;base64,"):
+            try:
+                raw = base64.b64decode(qr_uri.split(",", 1)[1])
+                self._qr_pil = Image.open(io.BytesIO(raw)).convert("RGBA")
+                self._qr_pil = self._qr_pil.resize((220, 220), Image.LANCZOS)
+                self._qr_ctk = ctk.CTkImage(
+                    light_image=self._qr_pil, size=(220, 220)
+                )
+                ctk.CTkLabel(
+                    self, text="", image=self._qr_ctk
+                ).pack(pady=(14, 0))
+            except (ValueError, OSError):
+                pass
 
         box = ctk.CTkFrame(
             self, fg_color=COLOR_SURFACE, corner_radius=10,
