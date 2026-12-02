@@ -793,6 +793,9 @@ class TeaAdminApp(ctk.CTk):
         account: dict | None = None,
     ) -> None:
         super().__init__()
+        from tea_clipboard import install as install_clipboard
+
+        install_clipboard(self)
         self.session = session
         self.client_config = config or {}
         self.account = account

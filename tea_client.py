@@ -1553,6 +1553,8 @@ def show_account_menu(app, button, config: dict, user: dict | None) -> None:
 
 def run_startup() -> tuple[dict, dict | None, str | None]:
     """Первый запуск, выбор режима и вход. Возвращает config, user, token."""
+    from tea_clipboard import install as install_clipboard
+
     ctk.set_appearance_mode("light")
     ctk.set_default_color_theme("green")
 
@@ -1563,6 +1565,7 @@ def run_startup() -> tuple[dict, dict | None, str | None]:
     try:
         if not config.get("mode"):
             root = ctk.CTk()
+            install_clipboard(root)
             root.withdraw()
             dialog = FirstRunWindow(root)
             selected = dialog.show()
@@ -1585,6 +1588,7 @@ def run_startup() -> tuple[dict, dict | None, str | None]:
         if user is None:
             if root is None:
                 root = ctk.CTk()
+                install_clipboard(root)
                 root.withdraw()
             dialog = AuthWindow(
                 root,
