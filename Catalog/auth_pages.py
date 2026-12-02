@@ -59,6 +59,16 @@ def _profile_page_url() -> str:
     return reverse("account")
 
 
+def _showcase_url(user) -> str:
+    return reverse("public_index", args=[profile_for(user).public_id])
+
+
+def _after_login_url(user, next_url: str) -> str:
+    if next_url in ("", "/"):
+        return _showcase_url(user)
+    return next_url
+
+
 def login_view(request):
     if request.user.is_authenticated:
         return redirect(_profile_page_url())
@@ -87,7 +97,7 @@ def login_view(request):
                     django_login(
                         request, user, backend="Catalog.auth.EmailBackend"
                     )
-                    return redirect(next_url)
+                    return redirect(_after_login_url(user, next_url))
                 two_factor_form.add_error(None, "Неверный код.")
     elif request.method == "POST":
         if form.is_valid():
@@ -111,7 +121,7 @@ def login_view(request):
                     django_login(
                         request, user, backend="Catalog.auth.EmailBackend"
                     )
-                    return redirect(next_url)
+                    return redirect(_after_login_url(user, next_url))
 
     return render(
         request,

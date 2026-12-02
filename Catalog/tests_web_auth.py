@@ -69,6 +69,7 @@ class WebAuthTests(TestCase):
             {"email": "owner@example.com", "password": "StrongPass123!"},
         )
         self.assertEqual(response.status_code, 302)
+        self.assertTrue(response.url.startswith("/u/"))
         self.assertEqual(self.client.get("/accounts/").status_code, 200)
 
     def test_account_updates_public_id_and_showcase(self):

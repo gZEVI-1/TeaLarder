@@ -21,11 +21,6 @@
       <p class="small mt-3 mb-0">
         Уже есть аккаунт? <a href="{% url 'login' %}">Войти</a>
       </p>
-      {% if google_enabled %}
-        <a class="btn btn-outline-secondary w-100 mt-3" href="{% url 'google-start' %}">
-          Зарегистрироваться через Google
-        </a>
-      {% endif %}
     </div>
   </div>
 </div>

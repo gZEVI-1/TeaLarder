@@ -16,6 +16,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.http import HttpResponseRedirect
 from django.shortcuts import get_object_or_404
+from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -521,6 +522,10 @@ class GoogleCallbackView(APIView):
                 {"token": issue_token(user), "user": user_payload(user)}
             )
         destination = state.get("next") or "/"
+        if destination in ("", "/"):
+            destination = reverse(
+                "public_index", args=[profile.public_id]
+            )
         return HttpResponseRedirect(destination)
 
 

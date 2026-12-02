@@ -135,6 +135,13 @@ class PublicShowcaseTests(TestCase):
         response = self.client.get(f"/u/{self.owner.profile.public_id}/")
         self.assertEqual(response.status_code, 404)
 
+    def test_owner_can_preview_disabled_showcase(self):
+        self.owner.profile.showcase_enabled = False
+        self.owner.profile.save(update_fields=["showcase_enabled"])
+        self.client.force_login(self.owner)
+        response = self.client.get(f"/u/{self.owner.profile.public_id}/")
+        self.assertEqual(response.status_code, 200)
+
     def test_catalog_groups_are_scoped_to_owner(self):
         base = f"/u/{self.owner.profile.public_id}/catalog/"
         response = self.client.get(base)
@@ -159,6 +166,10 @@ class CloudLandingTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "catalog/landing.html")
         self.assertNotContains(response, "Секретный сорт")
+        self.assertNotContains(response, "Что внутри")
+        self.assertNotContains(response, "Войти через Google")
+        self.assertNotContains(response, ">Сорта<")
+        self.assertNotContains(response, ">Каталог<")
 
     def test_catalog_and_detail_redirect_anonymous(self):
         response = self.client.get("/catalog/")

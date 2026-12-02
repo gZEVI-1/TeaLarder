@@ -965,6 +965,7 @@
         </span>
       </a>
       <ul class="navbar-nav ms-auto align-items-center">
+        {% if not hide_catalog_nav %}
         <li class="nav-item">
           <a class="nav-link {% if request.resolver_match.url_name == 'types' or request.resolver_match.url_name == 'public_types' %}active{% endif %}" href="{{ catalog_url|default:'/catalog/' }}">
             <svg class="icon icon-sm"><use href="#i-grid"/></svg>Каталог
@@ -975,6 +976,7 @@
             <svg class="icon icon-sm"><use href="#i-leaf"/></svg>Сорта
           </a>
         </li>
+        {% endif %}
         {% if not public_profile %}
         <li class="nav-item">
           <a class="nav-link" href="{% if user.is_authenticated %}{% url 'account' %}{% else %}{% url 'login' %}{% endif %}">

@@ -4,6 +4,7 @@ from django import forms
 from django.conf import settings
 from django.contrib.admin.views.decorators import staff_member_required
 from django.db.models import Count, F, Q
+from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.templatetags.static import static
 from django.urls import reverse
@@ -572,10 +573,8 @@ def index_view(request):
             {
                 "home_url": "/",
                 "catalog_url": "/catalog/",
+                "hide_catalog_nav": True,
                 "demo_url": f"/u/{demo.public_id}/" if demo else "",
-                "google_enabled": bool(
-                    settings.GOOGLE_CLIENT_ID and settings.GOOGLE_CLIENT_SECRET
-                ),
             },
         )
     context = _catalog_context(
@@ -657,17 +656,19 @@ def types_view(request):
     )
 
 
-def _public_profile_or_404(public_id):
-    return get_object_or_404(
+def _public_profile_or_404(request, public_id):
+    profile = get_object_or_404(
         Profile.objects.select_related("user"),
         public_id=public_id,
-        showcase_enabled=True,
         user__is_active=True,
     )
+    if not profile.showcase_enabled and request.user != profile.user:
+        raise Http404("Витрина выключена.")
+    return profile
 
 
 def public_index_view(request, public_id):
-    profile = _public_profile_or_404(public_id)
+    profile = _public_profile_or_404(request, public_id)
     base = Tea.objects.filter(owner=profile.user).prefetch_related("images")
     context = _catalog_context(
         request,
@@ -681,7 +682,7 @@ def public_index_view(request, public_id):
 
 
 def public_types_view(request, public_id):
-    profile = _public_profile_or_404(public_id)
+    profile = _public_profile_or_404(request, public_id)
     base = Tea.objects.filter(owner=profile.user)
     return render(
         request,
@@ -770,7 +771,7 @@ def detail_view(request, pk):
 
 
 def public_detail_view(request, public_id, pk):
-    profile = _public_profile_or_404(public_id)
+    profile = _public_profile_or_404(request, public_id)
     tea = get_object_or_404(Tea, pk=pk, owner=profile.user)
     return render(
         request,
