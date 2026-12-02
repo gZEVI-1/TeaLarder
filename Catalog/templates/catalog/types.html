@@ -18,11 +18,13 @@
   </a>
 </header>
 
+{% if not hide_type_stats %}
 <p class="types-summary">
   <span><strong>{{ total }}</strong> {{ total|plural:"сорт,сорта,сортов" }} в коллекции</span>
   <span><svg class="icon"><use href="#i-check"/></svg><strong>{{ available }}</strong> в наличии</span>
   <span><svg class="icon"><use href="#i-close"/></svg><strong>{{ unavailable }}</strong> нет в наличии</span>
 </p>
+{% endif %}
 
 <div class="types-grid">
   {% for group in groups %}

@@ -1630,8 +1630,8 @@ class TeaAdminApp(ctk.CTk):
         if not self._card_parts:
             return
         image_width = max(140, card_width - 16)
-        # Квадратная фотография, как и при создании карточки.
-        image_height = image_width
+        # В сетке фото прямоугольное; квадрат остаётся в открытой карточке.
+        image_height = max(110, min(180, int(image_width * 0.62)))
         wrap = max(150, card_width - 30)
         name_limit = max(28, (wrap // 8) * 2 + 4)
 

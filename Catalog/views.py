@@ -684,16 +684,14 @@ def public_index_view(request, public_id):
 def public_types_view(request, public_id):
     profile = _public_profile_or_404(request, public_id)
     base = Tea.objects.filter(owner=profile.user)
-    return render(
-        request,
-        "catalog/types.html",
-        _types_context(
-            base,
-            home_url=f"/u/{public_id}/",
-            catalog_url=f"/u/{public_id}/catalog/",
-            public_profile=profile,
-        ),
+    context = _types_context(
+        base,
+        home_url=f"/u/{public_id}/",
+        catalog_url=f"/u/{public_id}/catalog/",
+        public_profile=profile,
     )
+    context["hide_type_stats"] = True
+    return render(request, "catalog/types.html", context)
 
 
 @staff_member_required

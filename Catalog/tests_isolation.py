@@ -150,6 +150,8 @@ class PublicShowcaseTests(TestCase):
         self.assertEqual(
             [group["key"] for group in response.context["groups"]], ["green"]
         )
+        self.assertTrue(response.context["hide_type_stats"])
+        self.assertNotContains(response, "в коллекции")
         self.assertNotContains(response, "Красный")
 
     def test_unknown_public_id_is_404(self):
