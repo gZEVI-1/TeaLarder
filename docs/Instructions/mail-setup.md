@@ -5,13 +5,20 @@
 ## 1. Текущее состояние
 
 - `tea-larder.ru` по WHOIS **свободен**, DNS-записей нет. Пока домен не
-  зарегистрирован и не делегирован, письма с `noreply@account.tea-larder.ru`
-  доставляться не будут: Gmail требует SPF или DKIM, а для них нужны
-  TXT-записи домена.
-- На `debian` нет Postfix/OpenDKIM, а у пользователя `gzevi` нет sudo без
-  пароля, поэтому установка системного MTA требует root.
-- Прямая отправка с `tea-larder.duckdns.org` без SPF/DKIM отклоняется Gmail
-  (`550 5.7.26 ... requires SPF or DKIM`).
+  зарегистрирован и не делегирован, внешние письма с
+  `noreply@account.tea-larder.ru` не доставляются: Gmail требует SPF или
+  DKIM, а для них нужны TXT-записи домена.
+- Postfix и OpenDKIM **установлены и настроены** на `debian`:
+  `myhostname=mail.account.tea-larder.ru`, `myorigin=account.tea-larder.ru`,
+  локальная доставка работает, DKIM-подпись добавляется.
+- Django отправляет через `127.0.0.1:25`; `DEFAULT_FROM_EMAIL` —
+  `Tea Larder <noreply@account.tea-larder.ru>`. Локальная доставка проверена:
+  `status=sent (delivered to mailbox)`.
+- Внешняя отправка на Gmail пока отклоняется:
+  `550 5.7.26 ... DKIM = did not pass; SPF ... = did not pass` — это ожидаемо
+  без DNS-записей домена.
+- Google: данный `client_id` — Desktop-клиент, он уже используется десктопом
+  через loopback. Для сайта нужен отдельный Web application client.
 
 ## 2. Что нужно от домена
 
