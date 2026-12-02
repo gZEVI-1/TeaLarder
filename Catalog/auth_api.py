@@ -734,22 +734,23 @@ class ImportLocalTeaView(APIView):
         created = tea is None
         if tea is None:
             tea = Tea.objects.create(owner=None, source_key=source_key, **values)
-        if request.FILES.get("photo"):
-            try:
-                forms.ImageField().clean(request.FILES["photo"])
-            except ValidationError:
-                pass
-            else:
-                tea.photo = request.FILES["photo"]
-                tea.save(update_fields=["photo"])
         created_images = 0
-        for upload in request.FILES.getlist("images"):
-            try:
-                forms.ImageField().clean(upload)
-            except ValidationError:
-                continue
-            TeaImage.objects.create(tea=tea, image=upload)
-            created_images += 1
+        if created:
+            if request.FILES.get("photo"):
+                try:
+                    forms.ImageField().clean(request.FILES["photo"])
+                except ValidationError:
+                    pass
+                else:
+                    tea.photo = request.FILES["photo"]
+                    tea.save(update_fields=["photo"])
+            for upload in request.FILES.getlist("images"):
+                try:
+                    forms.ImageField().clean(upload)
+                except ValidationError:
+                    continue
+                TeaImage.objects.create(tea=tea, image=upload)
+                created_images += 1
         return Response(
             {
                 "id": tea.pk,
