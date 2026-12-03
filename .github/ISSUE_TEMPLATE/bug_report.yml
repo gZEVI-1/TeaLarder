@@ -1,0 +1,53 @@
+name: Сообщение об ошибке
+description: Сообщить о некорректной работе Tea Larder
+title: "[Ошибка]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо за сообщение об ошибке. Не добавляйте пароли, ключи и приватные данные.
+  - type: textarea
+    id: description
+    attributes:
+      label: Описание
+      description: Что произошло и в каком компоненте?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Шаги воспроизведения
+      placeholder: |
+        1. Запустить ...
+        2. Открыть ...
+        3. Нажать ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Ожидаемое поведение
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Фактическое поведение
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Версия проекта
+      placeholder: 1.0.0
+  - type: input
+    id: environment
+    attributes:
+      label: Операционная система
+      placeholder: Windows 11, Ubuntu 24.04 и т. п.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Логи и скриншоты

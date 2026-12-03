@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Документация проекта
+    url: https://github.com/gZEVI-1/TeaLarder/tree/main/docs
+    about: Руководства и описание проекта
