@@ -1,0 +1,31 @@
+name: Предложение функции
+description: Предложить улучшение или новую возможность
+title: "[Предложение]: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Опишите проблему или сценарий, для которого нужна функция.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую задачу нужно решить?
+      description: Опишите используемый сценарий и текущие ограничения.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Предлагаемое решение
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Рассмотренные варианты
+  - type: textarea
+    id: additional
+    attributes:
+      label: Дополнительная информация
