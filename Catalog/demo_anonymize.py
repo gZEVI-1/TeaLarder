@@ -31,7 +31,7 @@ _SHOP_RE = re.compile("|".join(f"(?:{part})" for part in SHOP_PATTERNS), re.IGNO
 _URL_RE = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
 _PHONE_RE = re.compile(r"\+?\d[\d\s()\-]{7,}\d")
 
-DEMO_SHOP = "Чайная лавка"
+DEMO_SHOP = "Чайная кладовая"
 
 
 def anonymize_purchase(value: str | None) -> str:

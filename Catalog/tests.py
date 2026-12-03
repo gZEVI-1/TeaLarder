@@ -865,7 +865,7 @@ class TeaBrandTests(TestCase):
         response = self.client.get(reverse("index"))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "catalog/brand/logo.png")
-        self.assertContains(response, "Чайная лавка")
+        self.assertContains(response, "Чайная кладовая")
         self.assertNotContains(response, "Чайный учёт")
         # Оценка на карточке — глиф «★», как в карточном клиенте.
         self.assertContains(response, "★")
@@ -877,4 +877,4 @@ class TeaBrandTests(TestCase):
         response = self.client.get(reverse("detail", args=[tea.pk]))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "catalog/brand/favicon.png")
-        self.assertContains(response, "Чайная лавка")
+        self.assertContains(response, "Чайная кладовая")

@@ -22,13 +22,13 @@ class AnonymizeTests(TestCase):
         self.assertNotIn("Art of Tea", text)
         self.assertNotIn("artoftea.ru", text)
         self.assertNotIn("123-45-67", text)
-        self.assertIn("чайная лавка", text.lower())
+        self.assertIn("чайная кладовая", text.lower())
         self.assertIn("Аромат с нотами сливы", text)
         self.assertGreaterEqual(count, 3)
 
     def test_purchase_is_always_neutral(self):
-        self.assertEqual(anonymize_purchase("Озон"), "Чайная лавка")
-        self.assertEqual(anonymize_purchase(""), "Чайная лавка")
+        self.assertEqual(anonymize_purchase("Озон"), "Чайная кладовая")
+        self.assertEqual(anonymize_purchase(""), "Чайная кладовая")
 
 
 class MakeDemoTests(TestCase):
@@ -68,7 +68,7 @@ class MakeDemoTests(TestCase):
         clones = Tea.objects.filter(owner=demo)
         self.assertEqual(clones.count(), 2)
         for tea in clones:
-            self.assertEqual(tea.place_of_purchase, "Чайная лавка")
+            self.assertEqual(tea.place_of_purchase, "Чайная кладовая")
             self.assertNotIn("Art of Tea", tea.description)
             self.assertIsNotNone(tea.source_key)
 
