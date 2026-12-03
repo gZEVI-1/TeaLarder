@@ -234,6 +234,11 @@ else:
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = Path(os.getenv("TEA_MEDIA_ROOT", str(BASE_DIR / "media")))
+# В собранной desktop-программе медиа раздаёт встроенный сервер; на сервере
+# этим занимается nginx, поэтому флаг по умолчанию выключен.
+SERVE_MEDIA = os.getenv("TEA_SERVE_MEDIA", "False").strip().lower() in (
+    "1", "true", "yes", "on",
+)
 
 
 # ---------------------------------------------------------------------------

@@ -16,7 +16,8 @@ Including another URLconf
 """
 from django.contrib import admin
 from django.db import router
-from django.urls import include, path
+from django.urls import include, path, re_path
+from django.views.static import serve as static_serve
 
 
 from django.conf import settings
@@ -60,3 +61,12 @@ urlpatterns = [
 
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+elif getattr(settings, "SERVE_MEDIA", False):
+    # static() возвращает [] при DEBUG=False, поэтому маршрут добавляем явно.
+    urlpatterns += [
+        re_path(
+            r"^media/(?P<path>.*)$",
+            static_serve,
+            {"document_root": settings.MEDIA_ROOT},
+        )
+    ]
