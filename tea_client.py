@@ -30,6 +30,8 @@ from dotenv import load_dotenv
 from PIL import Image
 from tkinter import messagebox, simpledialog
 
+from tea_brand import BRAND_NAME, apply_window_icon, logo_image
+
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
 MODE_LOCAL = "local"
@@ -102,7 +104,9 @@ def save_config(config: dict) -> None:
 def base_url_for(config: dict) -> str:
     mode = config.get("mode")
     if mode == MODE_LOCAL:
-        return config.get("base_url") or LOCAL_URL
+        # В собранной программе порт выбирается при запуске (tea_runtime),
+        # поэтому сохранённый base_url для локального режима не используем.
+        return LOCAL_URL
     if mode == MODE_SELF_HOSTED:
         return (config.get("base_url") or LOCAL_URL).rstrip("/")
     return CLOUD_URL
@@ -126,12 +130,24 @@ def _local_alive(timeout: float = 1.0) -> bool:
 
 
 def ensure_local_server(timeout: float = 25.0) -> bool:
-    """Запускает runserver, если порт 8000 ещё не отвечает."""
-    global _LOCAL_PROCESS
+    """Запускает встроенный сервер, если он ещё не отвечает."""
+    global _LOCAL_PROCESS, LOCAL_URL
+    if getattr(sys, "frozen", False):
+        # В собранной программе отдельного Python нет: Django поднимается
+        # в этом же процессе (tea_runtime), а не через manage.py.
+        try:
+            import tea_runtime
+
+            if not tea_runtime.start_local_server(timeout=timeout):
+                return False
+            # Порт выбирается при запуске, поэтому обновляем адрес и для
+            # переноса в локальный режим, и для последующих запросов.
+            LOCAL_URL = tea_runtime.LOCAL_URL.rstrip("/")
+            return True
+        except Exception:  # noqa: BLE001 — сообщение покажет run_startup
+            return False
     if _local_alive():
         return True
-    if getattr(sys, "frozen", False):
-        return False
     root = Path(__file__).resolve().parent
     manage = root / "manage.py"
     if not manage.exists():
@@ -412,21 +428,34 @@ class AuthClient:
 class FirstRunWindow(ctk.CTkToplevel):
     def __init__(self, master):
         super().__init__(master)
-        self.title("Tea Larder — первый запуск")
-        self.geometry("760x580")
-        self.resizable(False, False)
+        apply_window_icon(self)
+        self.title(f"{BRAND_NAME} — первый запуск")
+        self.geometry("760x640")
+        self.minsize(760, 620)
+        self.resizable(False, True)
         self.configure(fg_color=COLOR_BG)
         self.result: dict | None = None
         self.mode_var = tk.StringVar(value=MODE_LOCAL)
 
         header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, corner_radius=0)
         header.pack(fill="x")
+        logo = logo_image(48)
+        if logo is not None:
+            self._logo_image = ctk.CTkImage(light_image=logo, size=(48, 48))
+            ctk.CTkLabel(
+                header,
+                image=self._logo_image,
+                text=BRAND_NAME,
+                compound="left",
+                font=(FONT, 15, "bold"),
+                text_color=COLOR_TEXT,
+            ).pack(anchor="w", padx=28, pady=(18, 0))
         ctk.CTkLabel(
             header,
-            text="Как вы хотите использовать Tea Larder?",
+            text="Как вы хотите использовать приложение?",
             font=(FONT, 20, "bold"),
             text_color=COLOR_TEXT,
-        ).pack(anchor="w", padx=28, pady=(24, 4))
+        ).pack(anchor="w", padx=28, pady=(10, 4))
         ctk.CTkLabel(
             header,
             text="Выбор можно поменять позже в настройках аккаунта.",
@@ -560,6 +589,7 @@ class FirstRunWindow(ctk.CTkToplevel):
 class AuthWindow(ctk.CTkToplevel):
     def __init__(self, master, client: AuthClient, *, allow_skip: bool, mode: str):
         super().__init__(master)
+        apply_window_icon(self)
         self.client = client
         self.allow_skip = allow_skip
         self.mode = mode
@@ -576,27 +606,33 @@ class AuthWindow(ctk.CTkToplevel):
         except AuthError:
             pass
 
-        self.title("Tea Larder — вход")
+        self.title(f"{BRAND_NAME} — вход")
         self.geometry("440x690")
         self.resizable(False, False)
         self.configure(fg_color=COLOR_BG)
 
         header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, corner_radius=0)
         header.pack(fill="x")
+        logo = logo_image(32)
+        if logo is not None:
+            self._auth_logo = ctk.CTkImage(light_image=logo, size=(32, 32))
+            ctk.CTkLabel(header, image=self._auth_logo, text="").pack(
+                anchor="w", padx=24, pady=(14, 0)
+            )
         self.header_title = ctk.CTkLabel(
             header,
-            text="Вход в Tea Larder",
+            text=f"Вход · {BRAND_NAME}",
             font=(FONT, 19, "bold"),
             text_color=COLOR_TEXT,
         )
-        self.header_title.pack(anchor="w", padx=24, pady=(22, 2))
+        self.header_title.pack(anchor="w", padx=24, pady=(8, 2))
         self.subtitle = ctk.CTkLabel(
             header,
             text=self.client.base_url,
             font=(FONT, 10),
             text_color=COLOR_MUTED,
         )
-        self.subtitle.pack(anchor="w", padx=24, pady=(0, 18))
+        self.subtitle.pack(anchor="w", padx=24, pady=(0, 14))
 
         body = ctk.CTkFrame(self, fg_color="transparent")
         body.pack(fill="both", expand=True, padx=24, pady=18)
@@ -747,8 +783,8 @@ class AuthWindow(ctk.CTkToplevel):
             )
             self.primary.configure(text="Создать аккаунт")
             self.switch_button.configure(text="У меня уже есть аккаунт")
-            self.header_title.configure(text="Регистрация в Tea Larder")
-            self.title("Tea Larder — регистрация")
+            self.header_title.configure(text=f"Регистрация · {BRAND_NAME}")
+            self.title(f"{BRAND_NAME} — регистрация")
         else:
             self.confirm_label.pack_forget()
             self.confirm_entry.pack_forget()
@@ -756,8 +792,8 @@ class AuthWindow(ctk.CTkToplevel):
             self.name_entry.pack_forget()
             self.primary.configure(text="Войти")
             self.switch_button.configure(text="Создать аккаунт")
-            self.header_title.configure(text="Вход в Tea Larder")
-            self.title("Tea Larder — вход")
+            self.header_title.configure(text=f"Вход · {BRAND_NAME}")
+            self.title(f"{BRAND_NAME} — вход")
 
     def _toggle_mode(self):
         self.error_label.configure(text="")
@@ -920,12 +956,13 @@ class _GoogleCallbackHandler(BaseHTTPRequestHandler):
 class GoogleLoginWindow(ctk.CTkToplevel):
     def __init__(self, master, client: AuthClient):
         super().__init__(master)
+        apply_window_icon(self)
         self.client = client
         self.result: dict | None = None
         self._server = None
         self._queue: queue.Queue = queue.Queue()
         self._redirect_uri = ""
-        self.title("Tea Larder — Google")
+        self.title(f"{BRAND_NAME} — Google")
         self.geometry("440x240")
         self.resizable(False, False)
         self.configure(fg_color=COLOR_BG)
@@ -1035,9 +1072,10 @@ class GoogleLoginWindow(ctk.CTkToplevel):
 class TwoFactorSetupWindow(ctk.CTkToplevel):
     def __init__(self, master, client: AuthClient, token: str):
         super().__init__(master)
+        apply_window_icon(self)
         self.client = client
         self.token = token
-        self.title("Tea Larder — 2FA")
+        self.title(f"{BRAND_NAME} — 2FA")
         self.geometry("520x720")
         self.resizable(False, False)
         self.configure(fg_color=COLOR_BG)
@@ -1171,10 +1209,11 @@ class TwoFactorSetupWindow(ctk.CTkToplevel):
 class PasswordSetWindow(ctk.CTkToplevel):
     def __init__(self, master, client: AuthClient, token: str, has_password: bool):
         super().__init__(master)
+        apply_window_icon(self)
         self.client = client
         self.token = token
         self.has_password = has_password
-        self.title("Tea Larder — пароль")
+        self.title(f"{BRAND_NAME} — пароль")
         self.geometry("420x400")
         self.resizable(False, False)
         self.configure(fg_color=COLOR_BG)
@@ -1251,12 +1290,13 @@ class PasswordSetWindow(ctk.CTkToplevel):
 class SettingsWindow(ctk.CTkToplevel):
     def __init__(self, master, config: dict, user: dict):
         super().__init__(master)
+        apply_window_icon(self)
         self.config = config
         self.user = user
         self.base_url = base_url_for(config)
         self.client = AuthClient(self.base_url)
         self.token = load_token(self.base_url)
-        self.title("Tea Larder — настройки аккаунта")
+        self.title(f"{BRAND_NAME} — настройки аккаунта")
         self.geometry("560x640")
         self.resizable(False, False)
         self.configure(fg_color=COLOR_BG)
@@ -1541,11 +1581,13 @@ class SettingsWindow(ctk.CTkToplevel):
 class TransferWindow(ctk.CTkToplevel):
     def __init__(self, master, config: dict):
         super().__init__(master)
+        apply_window_icon(self)
         self.config = config
         self.local_url = base_url_for(config)
-        self.title("Tea Larder — перенос данных")
-        self.geometry("560x470")
-        self.resizable(False, False)
+        self.title(f"{BRAND_NAME} — перенос данных")
+        self.geometry("560x600")
+        self.minsize(560, 560)
+        self.resizable(False, True)
         self.configure(fg_color=COLOR_BG)
 
         header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, corner_radius=0)
@@ -1565,6 +1607,23 @@ class TransferWindow(ctk.CTkToplevel):
             wraplength=500,
             justify="left",
         ).pack(anchor="w", padx=24, pady=(0, 16))
+
+        # Кнопку пакуем до body и внизу: при крупном системном шрифте
+        # четыре поля больше не выдавливают её за пределы окна.
+        footer = ctk.CTkFrame(self, fg_color="transparent")
+        footer.pack(side="bottom", fill="x", padx=24, pady=(0, 20))
+        self.start_button = ctk.CTkButton(
+            footer,
+            text="Начать перенос",
+            command=self._start,
+            width=170,
+            height=38,
+            corner_radius=19,
+            fg_color=COLOR_ACCENT,
+            hover_color=COLOR_ACCENT_HOVER,
+            font=(FONT, 12, "bold"),
+        )
+        self.start_button.pack(side="right")
 
         body = ctk.CTkFrame(self, fg_color="transparent")
         body.pack(fill="both", expand=True, padx=24, pady=16)
@@ -1599,21 +1658,6 @@ class TransferWindow(ctk.CTkToplevel):
             text_color=COLOR_MUTED, wraplength=500, justify="left",
         )
         self.status.pack(anchor="w")
-
-        footer = ctk.CTkFrame(self, fg_color="transparent")
-        footer.pack(fill="x", padx=24, pady=(0, 20))
-        self.start_button = ctk.CTkButton(
-            footer,
-            text="Начать перенос",
-            command=self._start,
-            width=170,
-            height=38,
-            corner_radius=19,
-            fg_color=COLOR_ACCENT,
-            hover_color=COLOR_ACCENT_HOVER,
-            font=(FONT, 12, "bold"),
-        )
-        self.start_button.pack(side="right")
 
         self.transient(master)
         self.grab_set()
@@ -1813,10 +1857,11 @@ class TransferWindow(ctk.CTkToplevel):
 class OnlineToLocalWindow(ctk.CTkToplevel):
     def __init__(self, master, config: dict):
         super().__init__(master)
+        apply_window_icon(self)
         self.config = config
         self.source_url = base_url_for(config)
         self.token = load_token(self.source_url)
-        self.title("Tea Larder — перенос в локальный режим")
+        self.title(f"{BRAND_NAME} — перенос в локальный режим")
         self.geometry("540x330")
         self.resizable(False, False)
         self.configure(fg_color=COLOR_BG)
@@ -1987,13 +2032,23 @@ class OnlineToLocalWindow(ctk.CTkToplevel):
             text=f"Готово: обработано {total}, создано {created}, "
             f"изображений {images}."
         )
-        self.start_button.configure(state="normal", text="Повторить")
+        self.start_button.configure(
+            state="normal",
+            text="Перейти в локальный режим",
+            command=self._switch_to_local,
+        )
         messagebox.showinfo(
             "Tea Larder",
             f"Перенос завершён.\nСортов: {total}\nСоздано: {created}\n"
-            f"Изображений: {images}",
+            f"Изображений: {images}\n\n"
+            "Можно перейти в локальный режим — данные уже на этом компьютере.",
             parent=self,
         )
+
+    def _switch_to_local(self) -> None:
+        save_config({**self.config, "mode": MODE_LOCAL, "base_url": LOCAL_URL})
+        self.destroy()
+        _restart(self.master)
 
     def _fail(self, message: str) -> None:
         self.status.configure(text=message, text_color=COLOR_DANGER)

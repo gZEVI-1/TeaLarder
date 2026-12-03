@@ -64,7 +64,13 @@ from desktop_showcase import (
     rounded_mask,
 )
 from tea_art import stock_photo
-from tea_brand import BRAND_NAME, BOOSTY_URL, GITHUB_URL, logo_image
+from tea_brand import (
+    BRAND_NAME,
+    BOOSTY_URL,
+    GITHUB_URL,
+    apply_window_icon,
+    logo_image,
+)
 from tea_format import format_mark, format_price
 
 APP_TITLE = f"{BRAND_NAME} · администрирование"
@@ -464,6 +470,7 @@ class TeaTableApp(ctk.CTk):
         super().__init__()
         from tea_clipboard import install as install_clipboard
 
+        apply_window_icon(self)
         install_clipboard(self)
         self.session = session
         self.client_config = config or {}
@@ -755,11 +762,19 @@ class TeaTableApp(ctk.CTk):
 
     def _open_showcase(self) -> None:
         if getattr(sys, "frozen", False):
-            messagebox.showinfo(
-                "Tea Larder",
-                "Переключение доступно в сборке с двумя клиентами.",
-                parent=self,
-            )
+            # Второй клиент — отдельный процесс: два Tk-корня в одном
+            # процессе делят image-кэш и роняют приложение. Новый клиент
+            # поднимает свой сервер; этот закроется, когда новый будет готов.
+            try:
+                from tea_runtime import spawn_client
+
+                proc, ready = spawn_client("--showcase")
+            except OSError as exc:
+                messagebox.showerror("Tea Larder", str(exc), parent=self)
+                return
+            self._switch_proc = proc
+            self._switch_ready = ready
+            self._switch_job = self.after(200, self._finish_switch)
             return
         script = Path(__file__).with_name("desktop_showcase.py")
         try:
@@ -768,6 +783,36 @@ class TeaTableApp(ctk.CTk):
             messagebox.showerror("Tea Larder", str(exc), parent=self)
             return
         self.on_close()
+
+    def _finish_switch(self) -> None:
+        """Закрывает старый клиент, когда новый уже создал окно."""
+        self._switch_job = None
+        ready = getattr(self, "_switch_ready", None)
+        proc = getattr(self, "_switch_proc", None)
+        if ready is not None and ready.exists():
+            try:
+                ready.unlink()
+            except OSError:
+                pass
+            self._switch_ready = None
+            self._switch_proc = None
+            self.on_close()
+            return
+        if proc is not None and proc.poll() is not None:
+            self._switch_ready = None
+            self._switch_proc = None
+            if ready is not None:
+                try:
+                    ready.unlink()
+                except OSError:
+                    pass
+            messagebox.showerror(
+                "Tea Larder",
+                "Не удалось открыть карточки. Подробности — в журнале приложения.",
+                parent=self,
+            )
+            return
+        self._switch_job = self.after(200, self._finish_switch)
 
     def _build_controls(self) -> None:
         controls = ctk.CTkFrame(self, fg_color="transparent")
@@ -3099,12 +3144,31 @@ class TeaTableApp(ctk.CTk):
             except Exception:
                 pass
             self._form_dialog = None
-        for job in (self._search_job, self._drain_job, self._refresh_job):
+        for job in (
+            self._search_job,
+            self._drain_job,
+            self._refresh_job,
+            getattr(self, "_switch_job", None),
+        ):
             if job is not None:
                 try:
                     self.after_cancel(job)
                 except tk.TclError:
                     pass
+        proc = getattr(self, "_switch_proc", None)
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+        ready = getattr(self, "_switch_ready", None)
+        if ready is not None:
+            try:
+                ready.unlink()
+            except OSError:
+                pass
+        self._switch_proc = None
+        self._switch_ready = None
         for _ in range(2):
             self._thumb_queue.put(None)
         try:
@@ -3129,6 +3193,7 @@ class ModalDialog(ctk.CTkToplevel):
         height: int,
     ) -> None:
         super().__init__(master)
+        apply_window_icon(self)
         self._closed = False
         self.title(title)
         self.configure(fg_color=COLOR_BG)
@@ -3542,6 +3607,7 @@ class TeaFormDialog(ctk.CTkToplevel):
         place_options: list[str] | None = None,
     ) -> None:
         super().__init__(master)
+        apply_window_icon(self)
         self.app = master
         self.api = api
         self.tea = dict(tea) if tea is not None else None
@@ -5181,6 +5247,10 @@ def main() -> None:
         session.headers["Authorization"] = f"Token {token}"
 
     app = TeaTableApp(session, config=config, account=account)
+    app.update_idletasks()
+    from tea_runtime import signal_switch_ready
+
+    signal_switch_ready()
     app.mainloop()
 
 

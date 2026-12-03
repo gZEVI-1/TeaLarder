@@ -20,12 +20,11 @@ from PIL import Image
 
 LOGGER = logging.getLogger("tea_brand")
 
-# Подписи, которые видят пользователи. Раньше строка «Чайная лавка» была
-# продублирована в двух клиентах и на сайте, а сайт звался «Чайный учёт».
-BRAND_NAME = "Чайная лавка"
-BRAND_TAGLINE = "коллекция и учёт"
-BRAND_SITE_TAGLINE = "каталог сортов"
-BRAND_FOOTER = "Tea Larder · личный каталог чая"
+# Подписи, которые видят пользователи. Один источник для клиентов и сайта.
+BRAND_NAME = "Чайная кладовая"
+BRAND_TAGLINE = "каталог чаев"
+BRAND_SITE_TAGLINE = "каталог чаев"
+BRAND_FOOTER = "Чайная кладовая · личный каталог чая"
 GITHUB_URL = "https://github.com/gZEVI-1/TeaLarder"
 BOOSTY_URL = "https://boosty.to/gzevi"
 
@@ -55,3 +54,33 @@ def logo_image(size: int) -> Image.Image | None:
     if bbox:
         image = image.crop(bbox)
     return image.resize((size, size), Image.Resampling.LANCZOS)
+
+
+def apply_window_icon(window) -> None:
+    """Логотип в заголовке окна и на панели задач (Tk, после создания окна)."""
+    try:
+        ico = ROOT / "packaging" / "pyinstaller" / "tealarder.ico"
+        if ico.exists():
+            # Windows берёт из .ico и большой, и малый значок для панели задач.
+            window.iconbitmap(default=str(ico))
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.debug("iconbitmap не применился: %s", exc)
+    try:
+        from PIL import ImageTk
+
+        photos = []
+        for size in (16, 32, 64, 128):
+            image = logo_image(size)
+            if image is not None:
+                photos.append(ImageTk.PhotoImage(image))
+        if not photos:
+            return
+        # Явно для текущего окна (WM_SETICON — заголовок и панель задач),
+        # затем default для будущих диалогов.
+        current = photos[min(2, len(photos) - 1)]
+        window.iconphoto(False, current)
+        window.iconphoto(True, *photos)
+        window._brand_icons = photos
+        window._brand_icon = current
+    except Exception as exc:  # noqa: BLE001 — иконка не должна ронять запуск
+        LOGGER.debug("Не удалось поставить иконку окна: %s", exc)

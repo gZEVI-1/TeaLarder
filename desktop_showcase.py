@@ -41,6 +41,7 @@ from tea_brand import (
     BRAND_NAME,
     BRAND_TAGLINE,
     GITHUB_URL,
+    apply_window_icon,
     logo_image,
 )
 from tea_format import format_mark, format_price
@@ -309,11 +310,15 @@ class TeaApi:
     def __init__(
         self,
         session: requests.Session,
-        base_url: str = API_TEAS_URL,
+        base_url: str | None = None,
         timeout: float = REQUEST_TIMEOUT,
     ) -> None:
         self.session = session
-        self.base_url = base_url.rstrip("/") + "/"
+        # Нельзя делать API_TEAS_URL значением по умолчанию: он вычисляется
+        # при импорте, а в exe адрес сервера становится известен позже
+        # (apply_base_url после выбора режима). Иначе облако ходило на
+        # http://127.0.0.1:8000 и показывало «Сервер недоступен».
+        self.base_url = (base_url or API_TEAS_URL).rstrip("/") + "/"
         self.timeout = timeout
 
     # ---------- HTTP ----------
@@ -805,6 +810,7 @@ class TeaAdminApp(ctk.CTk):
         super().__init__()
         from tea_clipboard import install as install_clipboard
 
+        apply_window_icon(self)
         install_clipboard(self)
         self.session = session
         self.client_config = config or {}
@@ -3080,6 +3086,7 @@ class TeaAdminApp(ctk.CTk):
     def _build_details_window(self) -> ctk.CTkToplevel:
         """Строит окно карточки один раз; дальше только перезаполняем поля."""
         window = ctk.CTkToplevel(self)
+        apply_window_icon(window)
         self._details_window = window
         window.title("Карточка чая")
         window.geometry("620x800")
@@ -3530,11 +3537,19 @@ class TeaAdminApp(ctk.CTk):
 
     def _open_table(self) -> None:
         if getattr(sys, "frozen", False):
-            messagebox.showinfo(
-                "Tea Larder",
-                "Переключение доступно в сборке с двумя клиентами.",
-                parent=self,
-            )
+            # Второй клиент — отдельный процесс: два Tk-корня в одном
+            # процессе делят image-кэш и роняют приложение. Новый клиент
+            # поднимает свой сервер; этот закроется, когда новый будет готов.
+            try:
+                from tea_runtime import spawn_client
+
+                proc, ready = spawn_client("--table")
+            except OSError as exc:
+                messagebox.showerror("Tea Larder", str(exc), parent=self)
+                return
+            self._switch_proc = proc
+            self._switch_ready = ready
+            self._switch_job = self.after(200, self._finish_switch)
             return
         script = Path(__file__).with_name("desktop_table.py")
         try:
@@ -3543,6 +3558,36 @@ class TeaAdminApp(ctk.CTk):
             messagebox.showerror("Tea Larder", str(exc), parent=self)
             return
         self.on_close()
+
+    def _finish_switch(self) -> None:
+        """Закрывает старый клиент, когда новый уже создал окно."""
+        self._switch_job = None
+        ready = getattr(self, "_switch_ready", None)
+        proc = getattr(self, "_switch_proc", None)
+        if ready is not None and ready.exists():
+            try:
+                ready.unlink()
+            except OSError:
+                pass
+            self._switch_ready = None
+            self._switch_proc = None
+            self.on_close()
+            return
+        if proc is not None and proc.poll() is not None:
+            self._switch_ready = None
+            self._switch_proc = None
+            if ready is not None:
+                try:
+                    ready.unlink()
+                except OSError:
+                    pass
+            messagebox.showerror(
+                "Tea Larder",
+                "Не удалось открыть таблицу. Подробности — в журнале приложения.",
+                parent=self,
+            )
+            return
+        self._switch_job = self.after(200, self._finish_switch)
 
     def on_close(self) -> None:
         self._closing = True
@@ -3553,12 +3598,27 @@ class TeaAdminApp(ctk.CTk):
             self._wheel_job,
             self._drain_job,
             self._photo_visibility_job,
+            getattr(self, "_switch_job", None),
         ):
             if job is not None:
                 try:
                     self.after_cancel(job)
                 except tk.TclError:
                     pass
+        proc = getattr(self, "_switch_proc", None)
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+        ready = getattr(self, "_switch_ready", None)
+        if ready is not None:
+            try:
+                ready.unlink()
+            except OSError:
+                pass
+        self._switch_proc = None
+        self._switch_ready = None
         for _ in range(4):
             self._photo_queue.put(None)
         try:
@@ -3587,6 +3647,10 @@ def main() -> None:
         session.headers["Authorization"] = f"Token {token}"
 
     app = TeaAdminApp(session, config=config, account=account)
+    app.update_idletasks()
+    from tea_runtime import signal_switch_ready
+
+    signal_switch_ready()
     app.mainloop()
 
 
