@@ -17,7 +17,7 @@ dependencies = [
     "waitress>=3.0",
 ]
 [tool.setuptools]
-packages=["tea_larder"]
+packages = ["tea_larder", "shared", "desktop"]
 
 [build-system]
 requires = ["setuptools>=61.0"]

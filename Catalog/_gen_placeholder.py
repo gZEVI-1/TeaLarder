@@ -1,7 +1,7 @@
 """Генерирует статический плейсхолдер для веб-витрины.
 
 Использует тот же рисунок (чайный лист на бежевом градиенте), что рисует
-desktop_showcase.placeholder_photo, чтобы витрина и десктоп выглядели
+desktop/showcase.py, чтобы витрина и десктоп выглядели
 одинаково для чаёв без фотографии.
 """
 import os
@@ -10,7 +10,7 @@ import sys
 sys.stdout.reconfigure(encoding="utf-8")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from desktop_showcase import placeholder_photo  # noqa: E402
+from desktop.showcase import placeholder_photo  # noqa: E402
 
 OUT = os.path.join(
     os.path.dirname(os.path.abspath(__file__)),

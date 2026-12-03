@@ -7,6 +7,9 @@
     TeaLarder.exe --selftest — проверка сборки без открытия окна
     TeaLarder.exe --version  — версия приложения
 
+В исходниках то же самое запускается через ``python -m desktop`` и
+``python -m desktop.table``.
+
 В собранном виде локальный сервер поднимается в этом же процессе на
 127.0.0.1:8000, база и медиа лежат в %LOCALAPPDATA%\\TeaLarder.
 """
@@ -24,7 +27,11 @@ APP_TITLE = "Чайная кладовая"
 
 
 def _version() -> str:
-    root = os.path.dirname(os.path.abspath(__file__))
+    if getattr(sys, "frozen", False):
+        # В exe точка входа лежит в корне _MEIPASS, а не в desktop/.
+        root = getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
+    else:
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     try:
         with open(os.path.join(root, "VERSION"), encoding="utf-8") as handle:
             return handle.read().strip()
@@ -83,9 +90,9 @@ def _selftest(data_dir: str) -> int:
     """Проверка собранного приложения без интерактивного окна."""
     import requests
 
-    import tea_runtime
+    from desktop import runtime
 
-    local_url = tea_runtime.LOCAL_URL
+    local_url = runtime.LOCAL_URL
     result: dict[str, object] = {"url": local_url, "checks": {}, "ok": False}
     checks: dict[str, object] = result["checks"]  # type: ignore[assignment]
     session = requests.Session()
@@ -190,17 +197,17 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     _set_app_identity()
-    import tea_runtime
+    from desktop import runtime
 
     try:
-        data_dir = tea_runtime.prepare_environment()
+        data_dir = runtime.prepare_environment()
     except Exception as exc:  # noqa: BLE001
         _show_error(f"Не удалось подготовить папку данных:\n{exc}")
         return 1
 
-    mode = tea_runtime.client_mode()
+    mode = runtime.client_mode()
     if args.selftest or mode in (None, "local"):
-        if not tea_runtime.start_local_server():
+        if not runtime.start_local_server():
             _show_error(
                 "Не удалось запустить локальный сервер «Чайной кладовой».\n"
                 "Проверьте свободное место и журнал приложения.",
@@ -208,19 +215,19 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 1
 
-        # Клиенты берут актуальный адрес из tea_client.LOCAL_URL.
-        import tea_client
+        # Клиенты берут актуальный адрес из desktop.client.LOCAL_URL.
+        from desktop import client as client_module
 
-        tea_client.LOCAL_URL = tea_runtime.LOCAL_URL
+        client_module.LOCAL_URL = runtime.LOCAL_URL
 
     if args.selftest:
         return _selftest(str(data_dir))
 
     try:
         if args.table:
-            import desktop_table as client
+            from desktop import table as client
         else:
-            import desktop_showcase as client
+            from desktop import showcase as client
         client.main()
     except SystemExit:
         raise

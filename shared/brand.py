@@ -18,7 +18,7 @@ from pathlib import Path
 
 from PIL import Image
 
-LOGGER = logging.getLogger("tea_brand")
+LOGGER = logging.getLogger("shared.brand")
 
 # Подписи, которые видят пользователи. Один источник для клиентов и сайта.
 BRAND_NAME = "Чайная кладовая"
@@ -28,7 +28,7 @@ BRAND_FOOTER = "Чайная кладовая · личный каталог ч�
 GITHUB_URL = "https://github.com/gZEVI-1/TeaLarder"
 BOOSTY_URL = "https://boosty.to/gzevi"
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 LOGO_SOURCE = ROOT / "logos-design" / "logo-light.png"
 
 # Размеры, которые реально нужны интерфейсам: шапка/подвал сайта, favicon и
