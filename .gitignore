@@ -8,6 +8,12 @@ __pycache__/
 *.so
 
 # Distribution / packaging
+.build/
+.tools/
+.tmp/
+buildtemp*/
+packaging/pyinstaller/*.ico
+packaging/pyinstaller/version_info.txt
 .Python
 build/
 develop-eggs/
@@ -34,6 +40,7 @@ media/
 #  before PyInstaller builds the exe, so as to inject date/other infos into it.
 *.manifest
 *.spec
+!packaging/pyinstaller/tealarder.spec
 
 # Installer logs
 pip-log.txt
@@ -206,3 +213,5 @@ tester.py
 /releases
 # описание деплоя
 /deploy
+/releases
+
