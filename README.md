@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="logos-design/logo-dark.png" alt="Tea Larder" width="180">
+  <img src="logos-design/logo-dark.png" alt="Чайная кладовая" width="180">
 </p>
 
-<h1 align="center">Tea Larder</h1>
+<h1 align="center">Чайная кладовая</h1>
 
 <p align="center">
   Личный каталог чая с REST API и десктопными клиентами
@@ -25,7 +25,7 @@
 
 ## О проекте
 
-**Tea Larder** — небольшой пет-проект для учёта чайной коллекции. Django-сервер хранит сорта чая и отдаёт их через REST API, Django Admin используется для редактирования, а десктопная таблица повторяет админку: фильтры, сортировку, массовые действия, форму с фото и inline-галереей; карточный клиент — для просмотра каталога.
+**Чайная кладовая** (Tea Larder) — небольшой пет-проект для учёта чайной коллекции. Django-сервер хранит сорта чая и отдаёт их через REST API, Django Admin используется для редактирования, а десктопная таблица повторяет админку: фильтры, сортировку, массовые действия, форму с фото и inline-галереей; карточный клиент — для просмотра каталога.
 
 - [Правила участия](CONTRIBUTING.md)
 - [Кодекс поведения](CODE_OF_CONDUCT.md)
@@ -60,17 +60,28 @@
 
 Собран в [`releases/1.0.0`](releases/1.0.0):
 
-- `tealarder-1.0.0-source.zip` — полный исходный код, тесты и Docker.
-- `tealarder-1.0.0-server.zip` — сервер Django для установки без desktop.
-- `tealarder-desktop-1.0.0.zip` — оба desktop-клиента и общие модули.
-- `Dockerfile` и `docker-compose.yml` — серверный образ с томом `/data`.
-- `tealarder-1.0.0-docker.tar` — готовый образ `tealarder:1.0.0` (`docker load`).
+- `TeaLarder-1.0.0.exe` — готовая Windows-программа одним файлом: оба
+  desktop-клиента и встроенный Django-сервер, без установки Python.
+- `TeaLarder-1.0.0-win64.zip` — та же программа portable-папкой
+  (`TeaLarder.exe` + `_internal`).
+- `RELEASE_NOTES.md` — описание релиза для GitHub.
+- `SHA256SUMS.txt` — контрольные суммы Windows-сборок.
 
-Сборка:
+Серверная часть ставится из этого репозитория через `Dockerfile` /
+`docker-compose.yml` или `requirements.txt`.
+
+Сборка Windows-программы:
 
 ```bash
-python scripts/build_release.py
+python scripts/build_exe.py
 ```
+
+`build_exe.py` собирает onefile и onedir через PyInstaller, прогоняет
+`--selftest` и обновляет контрольные суммы. В собранном виде данные лежат в
+`%LOCALAPPDATA%\TeaLarder`, настройки — в `%APPDATA%\TeaLarder\config.json`.
+В exe включён сертификат demo-сервера (`deploy/tealarder-selfsigned.crt`),
+поэтому режим «Онлайн» работает без `.env`; кнопка «Войти через Google»
+появляется в окне входа онлайн-режима (в локальном режиме аккаунтов нет).
 
 Локальный режим сам запускает `manage.py runserver`; серверный ставится
 через Docker или `requirements.txt`. Подробности — в
