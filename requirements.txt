@@ -10,7 +10,7 @@
 # обмена кода Google OAuth (этап 7).
 
 Django==6.1
-djangorestframework==3.18.0
+djangorestframework==3.18.2
 django-cors-headers==4.9.0
 Pillow==12.3.0
 python-dotenv==1.2.3
