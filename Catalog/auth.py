@@ -388,7 +388,9 @@ def generate_totp_secret() -> str:
 def _hotp(secret: str, counter: int) -> str:
     padded = secret + "=" * ((8 - len(secret) % 8) % 8)
     key = base64.b32decode(padded.upper())
-    digest = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
+    # SHA-256 вместо SHA-1: RFC 6238 допускает SHA-256, а SHA-1 считается
+    # устаревшим. Приложение-аутентификатор получает алгоритм из otpauth-URI.
+    digest = hmac.new(key, struct.pack(">Q", counter), hashlib.sha256).digest()
     offset = digest[-1] & 0x0F
     value = struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF
     return f"{value % 1_000_000:06d}"
@@ -417,7 +419,7 @@ def totp_uri(secret: str, email: str) -> str:
     label = quote(f"Tea Larder:{email}")
     return (
         f"otpauth://totp/{label}?secret={secret}"
-        "&issuer=Tea%20Larder&algorithm=SHA1&digits=6&period=30"
+        "&issuer=Tea%20Larder&algorithm=SHA256&digits=6&period=30"
     )
 
 

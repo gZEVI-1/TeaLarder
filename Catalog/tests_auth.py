@@ -12,9 +12,11 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from Catalog.auth import (
+    _hotp,
     generate_recovery_codes,
     sign_payload,
     totp_now,
+    totp_uri,
     unsign_payload,
 )
 
@@ -469,6 +471,14 @@ class AuthApiTests(APITestCase):
         self.assertEqual(response.status_code, 302)
         self.assertNotIn("evil.example", response["Location"])
         self.assertTrue(response["Location"].startswith("/u/"))
+
+    def test_totp_uses_sha256(self):
+        # RFC 6238, SHA-256, T=59 (counter=1), secret «12345678901234567890».
+        secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+        self.assertEqual(_hotp(secret, 1), "247374")
+        uri = totp_uri(secret, "owner@example.com")
+        self.assertIn("algorithm=SHA256", uri)
+        self.assertNotIn("algorithm=SHA1", uri)
 
     def test_google_callback_rejects_unverified_email(self):
         token_response = Mock()
