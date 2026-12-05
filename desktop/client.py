@@ -1,7 +1,7 @@
 """Общий клиентский слой этапа 7: режимы, вход и меню аккаунта.
 
-Модуль не зависит от конкретного окна: им пользуются и desktop_showcase.py,
-и desktop_table.py. Конфигурация лежит в %APPDATA%/TeaLarder/config.json,
+Модуль не зависит от конкретного окна: им пользуются и desktop/showcase.py,
+и desktop/table.py. Конфигурация лежит в %APPDATA%/TeaLarder/config.json,
 токен — в Windows Credential Manager (keyring), а не в файле.
 """
 
@@ -30,9 +30,10 @@ from dotenv import load_dotenv
 from PIL import Image
 from tkinter import messagebox, simpledialog
 
-from tea_brand import BRAND_NAME, apply_window_icon, logo_image
+from shared.brand import BRAND_NAME, apply_window_icon, logo_image
+from shared.tls import verify as tls_verify
 
-load_dotenv(Path(__file__).resolve().parent / ".env")
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 MODE_LOCAL = "local"
 MODE_SELF_HOSTED = "self_hosted"
@@ -104,7 +105,7 @@ def save_config(config: dict) -> None:
 def base_url_for(config: dict) -> str:
     mode = config.get("mode")
     if mode == MODE_LOCAL:
-        # В собранной программе порт выбирается при запуске (tea_runtime),
+        # В собранной программе порт выбирается при запуске (desktop.runtime),
         # поэтому сохранённый base_url для локального режима не используем.
         return LOCAL_URL
     if mode == MODE_SELF_HOSTED:
@@ -134,21 +135,21 @@ def ensure_local_server(timeout: float = 25.0) -> bool:
     global _LOCAL_PROCESS, LOCAL_URL
     if getattr(sys, "frozen", False):
         # В собранной программе отдельного Python нет: Django поднимается
-        # в этом же процессе (tea_runtime), а не через manage.py.
+        # в этом же процессе (desktop.runtime), а не через manage.py.
         try:
-            import tea_runtime
+            from desktop import runtime
 
-            if not tea_runtime.start_local_server(timeout=timeout):
+            if not runtime.start_local_server(timeout=timeout):
                 return False
             # Порт выбирается при запуске, поэтому обновляем адрес и для
             # переноса в локальный режим, и для последующих запросов.
-            LOCAL_URL = tea_runtime.LOCAL_URL.rstrip("/")
+            LOCAL_URL = runtime.LOCAL_URL.rstrip("/")
             return True
         except Exception:  # noqa: BLE001 — сообщение покажет run_startup
             return False
     if _local_alive():
         return True
-    root = Path(__file__).resolve().parent
+    root = Path(__file__).resolve().parent.parent
     manage = root / "manage.py"
     if not manage.exists():
         return False
@@ -238,10 +239,10 @@ def clear_token(base_url: str) -> None:
 
 
 def apply_base_url(base_url: str) -> None:
-    """Обновляет адрес до загрузки desktop_showcase/desktop_table."""
+    """Обновляет адрес до загрузки desktop.showcase/desktop.table."""
     base_url = base_url.rstrip("/")
     try:
-        import desktop_showcase as showcase
+        from desktop import showcase
 
         showcase.BASE_URL = base_url
         showcase.API_TEAS_URL = f"{base_url}/api/teas/"
@@ -249,7 +250,7 @@ def apply_base_url(base_url: str) -> None:
     except Exception:  # noqa: BLE001
         pass
     try:
-        import desktop_table as table
+        from desktop import table
 
         table.BASE_URL = base_url
     except Exception:  # noqa: BLE001
@@ -268,14 +269,8 @@ class AuthError(RuntimeError):
 
 
 def _tls_verify():
-    bundle = os.getenv("TEA_CA_BUNDLE", "").strip()
-    if bundle:
-        return bundle
-    if os.getenv("TEA_VERIFY_SSL", "True").strip().lower() in (
-        "0", "false", "no", "off",
-    ):
-        return False
-    return True
+    """Системные CA + свои CA (TEA_CA_BUNDLE, сертификат поставки)."""
+    return tls_verify()
 
 
 class AuthClient:
@@ -2063,13 +2058,23 @@ class OnlineToLocalWindow(ctk.CTkToplevel):
 
 def _restart(app) -> None:
     app.destroy()
-    script = Path(sys.argv[0]).resolve()
     if getattr(sys, "frozen", False):
         command = [sys.executable, *sys.argv[1:]]
+        cwd = Path(sys.executable).parent
     else:
-        command = [sys.executable, str(script), *sys.argv[1:]]
+        # В исходниках клиент запускается как ``python -m desktop`` или
+        # ``python -m desktop.table``. Повторяем именно модуль: прямой путь
+        # к desktop/__main__.py сломал бы пакетные импорты.
+        spec = getattr(sys.modules.get("__main__"), "__spec__", None)
+        module = getattr(spec, "name", "") or ""
+        if module.endswith(".__main__"):
+            module = module[: -len(".__main__")]
+        if not module.startswith("desktop"):
+            module = "desktop"
+        command = [sys.executable, "-m", module, *sys.argv[1:]]
+        cwd = Path(__file__).resolve().parent.parent
     try:
-        subprocess.Popen(command, cwd=str(script.parent))
+        subprocess.Popen(command, cwd=str(cwd))
     except OSError:
         pass
 
@@ -2260,7 +2265,7 @@ def show_account_menu(app, button, config: dict, user: dict | None) -> None:
 
 def run_startup() -> tuple[dict, dict | None, str | None]:
     """Первый запуск, выбор режима и вход. Возвращает config, user, token."""
-    from tea_clipboard import install as install_clipboard
+    from desktop.clipboard import install as install_clipboard
 
     ctk.set_appearance_mode("light")
     ctk.set_default_color_theme("green")

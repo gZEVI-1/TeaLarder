@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller-профиль desktop-сборки Tea Larder 1.0.0.
+"""PyInstaller-профиль desktop-сборки Tea Larder.
 
 По умолчанию собирается onedir (быстрый старт, понятная диагностика).
 Один файл включается переменной окружения TEALARDER_ONEFILE=1.
@@ -25,10 +25,10 @@ datas = [
 ]
 
 hiddenimports = [
-    "tea_runtime",
-    "tea_client",
-    "desktop_showcase",
-    "desktop_table",
+    "desktop.runtime",
+    "desktop.client",
+    "desktop.showcase",
+    "desktop.table",
     "waitress",
     "waitress.server",
     "waitress.task",
@@ -49,9 +49,16 @@ hiddenimports = [
     "PIL._tkinter_finder",
 ]
 hiddenimports += collect_submodules("Catalog")
+hiddenimports += collect_submodules("desktop")
+hiddenimports += collect_submodules("shared")
+# Точка входа лежит в desktop/, поэтому hook-django не находит корень проекта
+# сам и не добавляет настройки, URL и подмодули приложений. Собираем их явно.
+hiddenimports += collect_submodules("tea_larder")
+hiddenimports += collect_submodules("rest_framework")
+hiddenimports += collect_submodules("corsheaders")
 
 a = Analysis(
-    [str(ROOT / "tealarder_app.py")],
+    [str(ROOT / "desktop" / "app.py")],
     pathex=[str(ROOT)],
     binaries=[],
     datas=datas,

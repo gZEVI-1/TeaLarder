@@ -1,4 +1,4 @@
-"""Готовит статические материалы витрины из арт-библиотеки tea_art.
+"""Готовит статические материалы витрины из арт-библиотеки shared.art.
 
 Что создаётся:
   * ``Catalog/static/catalog/stock/leaves.jpg`` — единая «стоковая»
@@ -26,13 +26,13 @@ sys.path.insert(0, ROOT)
 
 from PIL import Image, ImageOps  # noqa: E402
 
-from tea_art import (  # noqa: E402
+from shared.art import (  # noqa: E402
     icon_symbols,
     simple_stock_master,
     stock_master,
 )
-from tea_brand import BRAND_ASSETS, logo_image  # noqa: E402
-from tea_groups import MAIN_TYPES  # noqa: E402
+from shared.brand import BRAND_ASSETS, logo_image  # noqa: E402
+from shared.groups import MAIN_TYPES  # noqa: E402
 
 STOCK_DIR = os.path.join(
     ROOT, "Catalog", "static", "catalog", "stock"
@@ -50,7 +50,7 @@ STOCK_SIZE = (800, 600)
 TYPE_SIZE = (800, 450)
 JPEG_QUALITY = 86
 
-# Какая сцена tea_art идёт карточке группы. Белый сорт показываем тем же
+# Какая сцена shared.art идёт карточке группы. Белый сорт показываем тем же
 # двухлистовым рисунком, что и карточки без фото; жёлтого в коллекции нет,
 # но для полноты он получает сцену улуна.
 TYPE_MOTIFS = {
@@ -133,7 +133,7 @@ def write_icons_partial() -> int:
             "{% comment %}\n"
             "  Сгенерировано: .venv\\Scripts\\python.exe "
             "Catalog/_gen_stock_photos.py\n"
-            "  Источник: tea_art.ICONS — те же иконки, что в десктоп-клиентах.\n"
+            "  Источник: shared.art.ICONS — те же иконки, что в десктоп-клиентах.\n"
             "  Руками не править: изменения перезапишет генератор.\n"
             "{% endcomment %}\n"
         )

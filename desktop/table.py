@@ -1,7 +1,7 @@
 """Админский десктоп-клиент «Чайного учёта»: таблица сортов.
 
 Отдельный процесс: Django не загружается, данные берутся из REST API.
-Карточная версия окна сохранена в ``desktop_showcase.py`` как наработка
+Карточная версия окна сохранена в ``desktop/showcase.py`` как наработка
 для клиентской (витринной) части. Здесь из неё переиспользуются только
 транспортный слой (``TeaApi``, ``ApiError``), сборка сессии и словари
 русских подписей — никакой карточной вёрстки этот модуль не трогает.
@@ -18,9 +18,9 @@
   readonly-датами и кнопками сохранения сверху и снизу;
 * подтверждения удаления и отдельных действий.
 
-Запуск:
+Запуск из корня проекта:
     python manage.py runserver
-    .venv\\Scripts\\python.exe desktop_table.py
+    python -m desktop.table
 """
 
 import io
@@ -48,7 +48,7 @@ import requests
 from dotenv import load_dotenv
 from PIL import Image, ImageOps, ImageTk
 
-from desktop_showcase import (
+from desktop.showcase import (
     BASE_URL,
     REGION_LABELS,
     TEA_TYPE_LABELS,
@@ -63,15 +63,15 @@ from desktop_showcase import (
     plural_tea,
     rounded_mask,
 )
-from tea_art import stock_photo
-from tea_brand import (
+from shared.art import stock_photo
+from shared.brand import (
     BRAND_NAME,
     BOOSTY_URL,
     GITHUB_URL,
     apply_window_icon,
     logo_image,
 )
-from tea_format import format_mark, format_price
+from shared.format import format_mark, format_price
 
 APP_TITLE = f"{BRAND_NAME} · администрирование"
 
@@ -121,9 +121,9 @@ COLOR_DANGER_SOFT = "#F4E0DA"
 COLOR_WARN = "#B9822E"
 COLOR_INFO = "#3E5C76"
 
-ENV_PATH = Path(__file__).resolve().parent / ".env"
+ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 
-LOGGER = logging.getLogger("desktop_table")
+LOGGER = logging.getLogger("desktop.table")
 
 # Обратные словари: комбобокс хранит русские подписи, API ждёт коды.
 TYPE_CODES = {label: code for code, label in TEA_TYPE_LABELS.items()}
@@ -188,7 +188,7 @@ FACET_ICONS = {
 }
 
 # Эмодзи-глифы повторяют карточную витрину: наличие — галочка, оценка — звезда
-# (см. tea_format.format_mark). Treeview — текст, поэтому цвета задаёт тег
+# (см. shared.format.format_mark). Treeview — текст, поэтому цвета задаёт тег
 # строки, а не отдельная ячейка.
 AVAILABLE_GLYPH = "✓ Да"
 UNAVAILABLE_GLYPH = "Нет"
@@ -468,7 +468,7 @@ class TeaTableApp(ctk.CTk):
         account: dict | None = None,
     ) -> None:
         super().__init__()
-        from tea_clipboard import install as install_clipboard
+        from desktop.clipboard import install as install_clipboard
 
         apply_window_icon(self)
         install_clipboard(self)
@@ -754,7 +754,7 @@ class TeaTableApp(ctk.CTk):
         return "Настройки"
 
     def _open_account_menu(self) -> None:
-        from tea_client import show_account_menu
+        from desktop.client import show_account_menu
 
         show_account_menu(
             self, self.account_button, self.client_config, self.account
@@ -766,7 +766,7 @@ class TeaTableApp(ctk.CTk):
             # процессе делят image-кэш и роняют приложение. Новый клиент
             # поднимает свой сервер; этот закроется, когда новый будет готов.
             try:
-                from tea_runtime import spawn_client
+                from desktop.runtime import spawn_client
 
                 proc, ready = spawn_client("--showcase")
             except OSError as exc:
@@ -776,9 +776,11 @@ class TeaTableApp(ctk.CTk):
             self._switch_ready = ready
             self._switch_job = self.after(200, self._finish_switch)
             return
-        script = Path(__file__).with_name("desktop_showcase.py")
+        root = Path(__file__).resolve().parent.parent
         try:
-            subprocess.Popen([sys.executable, str(script)], cwd=str(script.parent))
+            subprocess.Popen(
+                [sys.executable, "-m", "desktop.showcase"], cwd=str(root)
+            )
         except OSError as exc:
             messagebox.showerror("Tea Larder", str(exc), parent=self)
             return
@@ -5225,7 +5227,7 @@ class TeaFormDialog(ctk.CTkToplevel):
 
 
 def main() -> None:
-    from tea_client import run_startup
+    from desktop.client import run_startup
 
     config, account, token = run_startup()
     logging.basicConfig(
@@ -5248,7 +5250,7 @@ def main() -> None:
 
     app = TeaTableApp(session, config=config, account=account)
     app.update_idletasks()
-    from tea_runtime import signal_switch_ready
+    from desktop.runtime import signal_switch_ready
 
     signal_switch_ready()
     app.mainloop()

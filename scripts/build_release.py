@@ -1,4 +1,4 @@
-"""Сборка релиза 1.0.0 в releases/1.0.0.
+"""Сборка релиза в releases/<VERSION>.
 
 Запуск: .venv\\Scripts\\python.exe scripts\\build_release.py
 Артефакты: source, server, desktop + Dockerfile/compose + контрольные суммы.
@@ -40,7 +40,6 @@ SOURCE_INCLUDE = (
     "manage.py",
     "pyproject.toml",
     "requirements.txt",
-    "requirements-desktop.txt",
     "README.md",
     "VERSION",
     "LICENSE",
@@ -48,7 +47,8 @@ SOURCE_INCLUDE = (
     "docker-compose.yml",
     ".env.example",
     ".dockerignore",
-    "start-desktop.bat",
+    "desktop",
+    "shared",
     "tea_larder",
     "Catalog",
     "Parser",
@@ -70,23 +70,14 @@ SERVER_INCLUDE = (
     "tea_larder",
     "Catalog",
     "Parser",
-    "tea_groups.py",
-    "tea_format.py",
+    "shared",
     "docs/Instructions",
     "scripts",
 )
 
 DESKTOP_INCLUDE = (
-    "desktop_showcase.py",
-    "desktop_table.py",
-    "tea_client.py",
-    "tea_clipboard.py",
-    "tea_art.py",
-    "tea_brand.py",
-    "tea_format.py",
-    "tea_groups.py",
-    "start-desktop.bat",
-    "requirements-desktop.txt",
+    "desktop",
+    "shared",
     "VERSION",
     "LICENSE",
     "logos-design",
@@ -155,7 +146,7 @@ def main() -> None:
 
 - `{source.name}` — полный исходный код, Dockerfile, compose, документация.
 - `{server.name}` — сервер Django + шаблоны + статика, без desktop-клиентов.
-- `{desktop.name}` — desktop_table.py и desktop_showcase.py + общие модули.
+- `{desktop.name}` — пакет `desktop/` (таблица, карточки, клиент) и общие модули `shared/`.
 - `Dockerfile`, `docker-compose.yml` — серверная установка.
 - `tealarder-{VERSION}-docker.tar` — готовый образ (`docker load`).
 - `SHA256SUMS.txt` — контрольные суммы.
@@ -203,11 +194,11 @@ Desktop:
 
 ```bash
 python -m venv .venv
-.venv/bin/pip install -r requirements-desktop.txt
-python desktop_showcase.py
+.venv/bin/pip install -r desktop/requirements.txt
+python -m desktop
 ```
 
-## Изменения 1.0.0
+## Изменения {VERSION}
 
 - Этап 7: аккаунты, три режима, Google OAuth, TOTP/2FA, публичная витрина.
 - Issues: кнопки перехода между окнами, подтверждение смены режима,
@@ -215,6 +206,8 @@ python desktop_showcase.py
   описания режимов, локальный режим без аккаунта, ссылки GitHub/Boosty,
   перенос онлайн-аккаунта в локальный режим.
 - Этап 8: Docker, server/desktop/source-сборки, VERSION 1.0.0.
+- 1.0.0v2: пакеты `desktop/` и `shared/`, обновлённые импорты и пути,
+  исправленная PyInstaller-сборка (включая `tea_larder` и чтение VERSION).
 """
     (OUT / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8")
     shutil.copy2(ROOT / "Dockerfile", OUT / "Dockerfile")

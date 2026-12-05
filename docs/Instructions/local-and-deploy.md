@@ -60,7 +60,6 @@ DEBUG=True                # локально True: статика и медиа 
 TEA_API_USER=api          # учётка прода, для локальной записи НЕ подходит (см. 1.4)
 TEA_API_PASSWORD=...
 TEA_BASE_URL=https://tea-larder.duckdns.org
-TEA_CA_BUNDLE=deploy/tealarder-selfsigned.crt
 ```
 
 `ALLOWED_HOSTS` локально не задан — действует умолчание
@@ -131,8 +130,8 @@ $env:TEA_CA_BUNDLE    = ""
 $env:TEA_API_USER     = "admin"           # локальный суперпользователь
 $env:TEA_API_PASSWORD = "<его пароль>"    # без пары клиент работает только на чтение
 
-.\.venv\Scripts\python.exe desktop_table.py
-.\.venv\Scripts\python.exe desktop_showcase.py
+.\.venv\Scripts\python.exe -m desktop.table
+.\.venv\Scripts\python.exe -m desktop
 ```
 
 Особенности:
@@ -142,13 +141,14 @@ $env:TEA_API_PASSWORD = "<его пароль>"    # без пары клиен�
 - без логина/пароля (`session.auth is None`) клиенты открываются в режиме
   «только просмотр»: в таблице это статус в футере и погасшие кнопки;
 - успешное подключение видно по футеру таблицы: «Сервер доступен · 101 чай»;
-- `TEA_CA_BUNDLE` нужен только для самоподписанного сертификата прода, по `http://`
-  он не мешает, но лучше очистить.
+- `TEA_CA_BUNDLE` нужен только для self-hosted с самоподписанным сертификатом:
+  клиент добавляет его к системным CA, поэтому публичный сертификат сервера
+  проверяется и без этой строки.
 
 ## 1.5 Ассеты, тесты, скриншоты
 
 ```powershell
-# перегенерировать стоковые сцены и SVG-спрайт иконок после правок tea_art.py
+# перегенерировать стоковые сцены и SVG-спрайт иконок после правок shared/art.py
 .\.venv\Scripts\python.exe Catalog\_gen_stock_photos.py
 
 # тесты (временная БД, локальные данные не трогаются)
@@ -183,7 +183,7 @@ $env:TEA_API_PASSWORD = "<его пароль>"    # без пары клиен�
 | Фото сортов нарисованные | так и задумано: у сорта нет своего снимка, подставляется сцена по типу чая |
 | Порт 8000 занят | `runserver 8001` + `TEA_BASE_URL=http://127.0.0.1:8001` |
 | Правки шаблона не видны | перезапустите `runserver` (при `--noreload` кэш шаблонов живёт до перезапуска) |
-| `ImportError: tea_art` | запускаете не из корня проекта или потеряли `tea_art.py` |
+| `ModuleNotFoundError: shared.art` | запускаете не из корня проекта или потеряли пакет `shared/` |
 
 ---
 
@@ -198,7 +198,8 @@ $env:TEA_API_PASSWORD = "<его пароль>"    # без пары клиен�
 | Python | `/home/gzevi/tealarder/.venv` (Python 3.13.5) |
 | Приложение | systemd-юнит `tealarder` → gunicorn `127.0.0.1:8000`, 3 воркера |
 | Веб | nginx `:80` на VM; TLS и внешний вход — reverse proxy Synology |
-| Снаружи | <https://tea-larder.duckdns.org/> (самоподписанный сертификат) |
+| Внешний IP | `80.234.105.59` (DDNS `tea-larder.duckdns.org` указывает на него) |
+| Снаружи | <https://tea-larder.duckdns.org/> (сертификат ZeroSSL, до 03.06.2027) |
 | В LAN | <http://192.168.1.215/> |
 | Данные | SQLite `db.sqlite3`, 101 сорт, 5 картинок галереи |
 
@@ -212,18 +213,18 @@ $env:TEA_API_PASSWORD = "<его пароль>"    # без пары клиен�
 2. скопировать изменённые файлы (`scp` или `rsync`);
 3. на сервере: `check` → `migrate` → `collectstatic` → `restart`;
 4. проверить `curl`-ом витрину и статику;
-5. обновить десктоп-клиенты на ПК (файлы `tea_art.py` + `desktop_*.py` вместе).
+5. обновить десктоп-клиенты на ПК (пакеты `shared/` и `desktop/` вместе).
 
 ## 2.2 Что именно обновляется
 
 Файлы текущей поставки (сортировка сбоку, иконки, стоковые сцены):
 
 ```text
-tea_art.py                                  НОВЫЙ — импортируют оба клиента
-tea_brand.py                                НОВЫЙ — логотип и подписи бренда
-tea_format.py                               НОВЫЙ — общий формат цены и оценки
-desktop_showcase.py                         логотип, сортировка, иконки, сцены
-desktop_table.py                            логотип, глифы ★/✓, миниатюры, фильтры
+shared/art.py                               НОВЫЙ — иконки и сцены (Pillow)
+shared/brand.py                             НОВЫЙ — логотип и подписи бренда
+shared/format.py                            НОВЫЙ — общий формат цены и оценки
+desktop/showcase.py                         логотип, сортировка, иконки, сцены
+desktop/table.py                            логотип, глифы ★/✓, миниатюры, фильтры
 Catalog/views.py                            сортировка витрины
 Catalog/tests.py                            тесты сортировки, графики, бренда
 Catalog/templatetags/__init__.py            НОВЫЙ пакет
@@ -264,9 +265,8 @@ $dst = "gzevi@debian:/home/gzevi/tealarder"
 # новые каталоги на сервере
 ssh debian "mkdir -p /home/gzevi/tealarder/Catalog/templatetags /home/gzevi/tealarder/Catalog/static/catalog/stock /home/gzevi/tealarder/Catalog/static/catalog/brand"
 
-# корневые модули: tea_art.py/tea_brand.py/tea_format.py обязательны —
-# их импортируют оба клиента и Django-шаблоны
-scp tea_art.py tea_brand.py tea_format.py desktop_showcase.py desktop_table.py README.md $dst/
+# общие модули: shared/ импортируют Django-шаблоны, тесты и генератор
+scp -r shared README.md $dst/
 
 # приложение
 scp Catalog/views.py Catalog/tests.py Catalog/_gen_stock_photos.py $dst/Catalog/
@@ -326,16 +326,15 @@ curl -s "http://127.0.0.1/?sort=price&dir=desc" | grep -c "sort-item is-active"
 
 Ожидается: `200`, `200` и `1`.
 
-С ПК (сертификат самоподписанный, поэтому `curl -k`):
+С ПК (сертификат публичного УЦ, `-k` больше не нужен):
 
 ```powershell
-curl.exe -k -s -o NUL -w "%{http_code}`n" https://tea-larder.duckdns.org/
-curl.exe -k -s -o NUL -w "%{http_code}`n" https://tea-larder.duckdns.org/static/catalog/stock/green.jpg
+curl.exe -s -o NUL -w "%{http_code}`n" https://tea-larder.duckdns.org/
+curl.exe -s -o NUL -w "%{http_code}`n" https://tea-larder.duckdns.org/static/catalog/stock/green.jpg
 ```
 
-Открыть глазами <https://tea-larder.duckdns.org/> (браузер предупредит о
-сертификате — «Продолжить»): слева панель «Сортировка», у сортов без фото —
-нарисованные сцены, в футере нет ошибок.
+Открыть глазами <https://tea-larder.duckdns.org/>: слева панель «Сортировка»,
+у сортов без фото — нарисованные сцены, в футере нет ошибок.
 
 ## 2.7 Вариант «одной командой»: rsync
 
@@ -361,7 +360,7 @@ rsync -avz --delete \
 
 ```powershell
 # на ПК
-git add tea_art.py desktop_showcase.py desktop_table.py Catalog README.md
+git add shared desktop Catalog README.md
 git commit -m "Боковая сортировка, иконки и стоковые сцены чая"
 git push
 ```
@@ -380,26 +379,23 @@ git checkout -f -B main origin/main
 ## 2.9 Обновить клиенты на ПК
 
 Десктоп-клиенты на ПК работают с прод-сервером (так в `.env`), но сортировку,
-иконки, логотип и сцены рисуют локально. Копировать нужно **пять файлов
+иконки, логотип и сцены рисуют локально. Копировать нужно **оба пакета
 вместе**:
 
 ```text
-tea_art.py
-tea_brand.py
-tea_format.py
-desktop_showcase.py
-desktop_table.py
+shared/
+desktop/
 ```
 
-Если обновить только `desktop_*.py`, приложение упадёт с
-`ModuleNotFoundError: No module named 'tea_art'` (или `tea_brand`/`tea_format`).
+Если обновить только `desktop/`, приложение упадёт с
+`ModuleNotFoundError: No module named 'shared'` (или `shared.art`/`shared.format`).
 
 ## 2.9.1 Этап 7: аккаунты, режимы и публичная витрина
 
 Дополнительно к предыдущим шагам копируются:
 
 ```text
-tea_client.py                                  общий клиент режимов и аккаунта
+desktop/client.py                             общий клиент режимов и аккаунта
 Catalog/auth.py auth_api.py auth_urls.py       API аутентификации и токены
 Catalog/auth_pages.py auth_forms.py            веб-вход, кабинет, 2FA
 Catalog/demo_anonymize.py                      обезличивание демо
@@ -409,7 +405,7 @@ Catalog/templates/accounts/*.html              вход, регистрация,
 Catalog/templates/catalog/landing.html         лендинг облачного режима
 Catalog/models.py admin.py serializers.py views.py
 tea_larder/settings.py urls.py
-desktop_showcase.py desktop_table.py
+desktop/
 ```
 
 Порядок:
@@ -476,8 +472,9 @@ sudo systemctl restart tealarder
 | `400 DisallowedHost` | добавьте домен в `ALLOWED_HOSTS` серверного `.env`, перезапустите сервис |
 | Старая вёрстка после деплоя | не перезапустили `tealarder` (кэш шаблонов при `DEBUG=False`) |
 | `404` на картинки сортов | забыли `collectstatic` |
-| `ImportError: tea_art` | скопировали только `desktop_*.py` |
-| Предупреждение сертификата в браузере | сертификат самоподписанный; Let's Encrypt — см. `deploy/synology.md` § 5.2 |
+| `ModuleNotFoundError: shared` | скопировали только `desktop/` без `shared/` |
+| Предупреждение сертификата в браузере | проверьте срок сертификата: `curl -sI https://tea-larder.duckdns.org/`; сейчас используется ZeroSSL |
+| Клиент пишет «Сервер недоступен», а сайт открывается | смена IP/сертификата: убедитесь, что DDNS `tea-larder.duckdns.org` указывает на `80.234.105.59`, и обновите сборку клиента (`1.0.0v3` и новее доверяет системным CA) |
 
 ---
 

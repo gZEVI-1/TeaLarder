@@ -28,7 +28,7 @@ LOCAL_HOST = "127.0.0.1"
 LOCAL_PORT = 0  # 0 — свободный порт выбирает ОС при каждом запуске
 LOCAL_URL = ""
 
-LOGGER = logging.getLogger("tea_runtime")
+LOGGER = logging.getLogger("desktop.runtime")
 
 _server = None
 _server_thread: threading.Thread | None = None
@@ -44,7 +44,7 @@ def bundle_dir() -> Path:
     """Каталог с ресурсами: _MEIPASS у PyInstaller, корень проекта в исходниках."""
     if is_frozen():
         return Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
-    return Path(__file__).resolve().parent
+    return Path(__file__).resolve().parent.parent
 
 
 def app_data_dir() -> Path:
@@ -57,11 +57,11 @@ def app_data_dir() -> Path:
         if base:
             return Path(base) / APP_NAME
         return Path.home() / ".tealarder"
-    return Path(__file__).resolve().parent / "state" / "local"
+    return Path(__file__).resolve().parent.parent / "state" / "local"
 
 
 def config_dir() -> Path:
-    """Каталог config.json — тот же, что использует tea_client."""
+    """Каталог config.json — тот же, что использует desktop.client."""
     base = os.getenv("APPDATA") or (Path.home() / ".tealarder")
     return Path(base) / APP_NAME
 
@@ -137,10 +137,6 @@ def _set_local_credentials(username: str, password: str) -> None:
     os.environ["TEA_API_PASSWORD"] = password
 
 
-def _bundled_ca() -> Path:
-    return bundle_dir() / "deploy" / "tealarder-selfsigned.crt"
-
-
 def prepare_environment() -> Path:
     """Готовит каталог данных и переменные окружения до импорта Django."""
     data = _ensure_dirs()
@@ -152,16 +148,13 @@ def prepare_environment() -> Path:
     os.environ.setdefault("TEA_MEDIA_ROOT", str(data / "media"))
     os.environ.setdefault("TEA_SERVE_MEDIA", "1")
 
-    # В поставку входит самоподписанный сертификат demo-сервера. Без него
-    # облачный режим падал с «Сервер недоступен», а вместе с ним пропадала
-    # кнопка Google (её включает ответ /api/meta/).
-    bundle_ca = _bundled_ca()
+    # Сертификат поставки больше не навязывается как единственный доверенный:
+    # shared.tls добавляет его к системным CA сам, поэтому облачный режим
+    # работает и с настоящим сертификатом сервера (ZeroSSL/Let's Encrypt),
+    # и со старым самоподписанным у self-hosted.
     configured_ca = os.getenv("TEA_CA_BUNDLE", "").strip()
     if configured_ca and not Path(configured_ca).expanduser().exists():
         os.environ.pop("TEA_CA_BUNDLE", None)
-        configured_ca = ""
-    if not configured_ca and bundle_ca.exists():
-        os.environ["TEA_CA_BUNDLE"] = str(bundle_ca)
 
     username, password = _load_or_create_local_auth(data)
     _set_local_credentials(username, password)

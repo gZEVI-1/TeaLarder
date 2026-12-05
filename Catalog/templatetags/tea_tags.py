@@ -2,13 +2,13 @@
 
 Для сортов без своего фото теперь используется один и тот же простой рисунок
 (два листочка), а не сцена по типу чая. Цена и оценка форматируются
-``tea_format`` — теми же функциями, что в таблице и витрине.
+``shared.format`` — теми же функциями, что в таблице и витрине.
 """
 
 from django import template
 from django.templatetags.static import static
 
-from tea_format import format_mark, format_price
+from shared.format import format_mark, format_price
 
 register = template.Library()
 

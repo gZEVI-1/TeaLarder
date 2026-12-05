@@ -1,12 +1,12 @@
 """Карточный десктоп-клиент «Чайного учёта» (наработка для клиентской части).
 
-Административный интерфейс с таблицей живёт в desktop_table.py;
+Административный интерфейс с таблицей живёт в desktop/table.py;
 этот модуль остаётся как карточная витрина и источник общего
 транспортного слоя (TeaApi, ApiError, PageResult).
 
-Запуск: 
-python manage.py runserver
-.venv\\Scripts\\python.exe desktop_showcase.py
+Запуск из корня проекта:
+    python manage.py runserver
+    python -m desktop
 """
 import base64
 import io
@@ -34,9 +34,9 @@ import requests
 from dotenv import load_dotenv
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageTk
 
-from tea_art import icon as art_icon
-from tea_art import stock_photo
-from tea_brand import (
+from shared.art import icon as art_icon
+from shared.art import stock_photo
+from shared.brand import (
     BOOSTY_URL,
     BRAND_NAME,
     BRAND_TAGLINE,
@@ -44,11 +44,12 @@ from tea_brand import (
     apply_window_icon,
     logo_image,
 )
-from tea_format import format_mark, format_price
+from shared.format import format_mark, format_price
+from shared.tls import verify as tls_verify
 
 # .env читаем до BASE_URL: адрес API и учётные данные берутся из него,
 # а не только из окружения процесса.
-ENV_PATH = Path(__file__).resolve().parent / ".env"
+ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 load_dotenv(ENV_PATH)
 
 APP_TITLE = BRAND_NAME
@@ -61,18 +62,12 @@ REQUEST_TIMEOUT = 10.0
 
 
 def _resolve_tls_verify():
-    """TEA_CA_BUNDLE (путь к PEM) > TEA_VERIFY_SSL=False > системные CA."""
-    ca_bundle = os.getenv("TEA_CA_BUNDLE", "").strip()
-    if ca_bundle:
-        return ca_bundle
-    if os.getenv("TEA_VERIFY_SSL", "True").strip().lower() in (
-        "0",
-        "false",
-        "no",
-        "off",
-    ):
-        return False
-    return True
+    """Системные CA + свои CA (TEA_CA_BUNDLE, сертификат поставки).
+
+    См. ``shared.tls``: доверять только самоподписанному сертификату нельзя —
+    после перехода сервера на настоящий сертификат клиент ломался.
+    """
+    return tls_verify()
 
 
 # Один и тот же режим проверки TLS для API, фото и галереи.
@@ -163,7 +158,7 @@ def ctk_icon(
     size: int = 18,
     color: str = COLOR_TEXT,
 ) -> ctk.CTkImage | None:
-    """Иконка tea_art → CTkImage. Ссылки держим здесь: Tk не хранит Python-объект."""
+    """Иконка shared.art → CTkImage. Ссылки держим здесь: Tk не хранит Python-объект."""
     key = (name, size, color)
     cached = _ICON_CACHE.get(key)
     if cached is not None:
@@ -609,7 +604,7 @@ def fetch_teas_stream(
     Карточная версия идёт страницами по ``STREAM_PAGE_SIZE``: прогрессивная
     отрисовка остаётся, но число сетевых round-trip'ов меньше. Админ-таблица
     забирает каталог одним запросом с page_size=500 (см.
-    desktop_table.fetch_all).
+    desktop.table.fetch_all).
     """
     api = TeaApi(session, timeout=timeout)
     page_number = 1
@@ -808,7 +803,7 @@ class TeaAdminApp(ctk.CTk):
         account: dict | None = None,
     ) -> None:
         super().__init__()
-        from tea_clipboard import install as install_clipboard
+        from desktop.clipboard import install as install_clipboard
 
         apply_window_icon(self)
         install_clipboard(self)
@@ -3529,7 +3524,7 @@ class TeaAdminApp(ctk.CTk):
         return "Настройки"
 
     def _open_account_menu(self) -> None:
-        from tea_client import show_account_menu
+        from desktop.client import show_account_menu
 
         show_account_menu(
             self, self.account_button, self.client_config, self.account
@@ -3541,7 +3536,7 @@ class TeaAdminApp(ctk.CTk):
             # процессе делят image-кэш и роняют приложение. Новый клиент
             # поднимает свой сервер; этот закроется, когда новый будет готов.
             try:
-                from tea_runtime import spawn_client
+                from desktop.runtime import spawn_client
 
                 proc, ready = spawn_client("--table")
             except OSError as exc:
@@ -3551,9 +3546,11 @@ class TeaAdminApp(ctk.CTk):
             self._switch_ready = ready
             self._switch_job = self.after(200, self._finish_switch)
             return
-        script = Path(__file__).with_name("desktop_table.py")
+        root = Path(__file__).resolve().parent.parent
         try:
-            subprocess.Popen([sys.executable, str(script)], cwd=str(script.parent))
+            subprocess.Popen(
+                [sys.executable, "-m", "desktop.table"], cwd=str(root)
+            )
         except OSError as exc:
             messagebox.showerror("Tea Larder", str(exc), parent=self)
             return
@@ -3628,7 +3625,7 @@ class TeaAdminApp(ctk.CTk):
 
 
 def main() -> None:
-    from tea_client import run_startup
+    from desktop.client import run_startup
 
     config, account, token = run_startup()
 
@@ -3648,7 +3645,7 @@ def main() -> None:
 
     app = TeaAdminApp(session, config=config, account=account)
     app.update_idletasks()
-    from tea_runtime import signal_switch_ready
+    from desktop.runtime import signal_switch_ready
 
     signal_switch_ready()
     app.mainloop()

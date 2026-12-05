@@ -756,7 +756,7 @@ class TeaArtTests(TestCase):
     """Общая графика: десктоп и сайт должны получать один и тот же рисунок."""
 
     def test_stock_photo_size_and_motif_mapping(self):
-        from tea_art import MOTIF_TITLES, motif_for_type, stock_photo
+        from shared.art import MOTIF_TITLES, motif_for_type, stock_photo
 
         image = stock_photo("puerSHU", 320, 240)
         self.assertEqual(image.size, (320, 240))
@@ -769,7 +769,7 @@ class TeaArtTests(TestCase):
         self.assertEqual(len(MOTIF_TITLES), 9)
 
     def test_stock_photo_is_single_and_can_be_gray(self):
-        from tea_art import stock_photo
+        from shared.art import stock_photo
 
         colored = stock_photo("green", 120, 90)
         other_type = stock_photo("puerSHU", 120, 90)
@@ -780,7 +780,7 @@ class TeaArtTests(TestCase):
         self.assertEqual((red, green, blue), (red, red, red))
 
     def test_icon_is_transparent_where_empty(self):
-        from tea_art import icon
+        from shared.art import icon
 
         image = icon("leaf", 24, "#2A3122")
         self.assertEqual(image.size, (24, 24))
@@ -792,7 +792,7 @@ class TeaArtTests(TestCase):
         )
 
     def test_icon_symbols_cover_all_icons(self):
-        from tea_art import ICONS, icon_symbols
+        from shared.art import ICONS, icon_symbols
 
         markup = icon_symbols()
         for name in ICONS:
@@ -813,7 +813,7 @@ class TeaFormatTests(TestCase):
     """Цена и оценка форматируются одинаково в десктопе и на сайте."""
 
     def test_desktop_formatting(self):
-        from tea_format import format_mark, format_price
+        from shared.format import format_mark, format_price
 
         self.assertEqual(format_price("7.84"), "7,84 ₽")
         self.assertEqual(format_price(31), "31 ₽")
@@ -840,7 +840,7 @@ class TeaBrandTests(TestCase):
     """Логотип и подписи: один источник для витрины, таблицы и сайта."""
 
     def test_logo_image_is_square_rgba(self):
-        from tea_brand import logo_image
+        from shared.brand import logo_image
 
         image = logo_image(64)
         self.assertIsNotNone(image)
@@ -849,7 +849,7 @@ class TeaBrandTests(TestCase):
 
     def test_brand_assets_exist_for_site(self):
         from django.conf import settings
-        from tea_brand import BRAND_ASSETS
+        from shared.brand import BRAND_ASSETS
 
         brand_dir = Path(settings.BASE_DIR) / "Catalog" / "static" / "catalog" / "brand"
         for name, _size in BRAND_ASSETS:

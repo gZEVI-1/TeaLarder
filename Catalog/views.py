@@ -15,7 +15,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticatedOrReadOnly
 
-from tea_groups import (
+from shared.groups import (
     GROUP_LABELS,
     GROUP_TYPES,
     MAIN_TYPES,
