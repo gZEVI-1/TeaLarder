@@ -240,6 +240,29 @@ SERVE_MEDIA = os.getenv("TEA_SERVE_MEDIA", "False").strip().lower() in (
     "1", "true", "yes", "on",
 )
 
+# ---------------------------------------------------------------------------
+# Ограничения загрузок: защита от дисковой DoS и «картинок-бомб»
+# ---------------------------------------------------------------------------
+# Django сам ограничивает только число полей/файлов в multipart-запросе.
+# Размер и число пикселей проверяет Catalog.uploads на каждом пути приёма.
+TEA_MAX_IMAGE_BYTES = int(
+    os.getenv("TEA_MAX_IMAGE_BYTES", str(10 * 1024 * 1024))
+)
+TEA_MAX_IMAGE_PIXELS = int(
+    os.getenv("TEA_MAX_IMAGE_PIXELS", str(40_000_000))
+)
+TEA_MAX_GALLERY_IMAGES = int(os.getenv("TEA_MAX_GALLERY_IMAGES", "30"))
+DATA_UPLOAD_MAX_NUMBER_FILES = int(
+    os.getenv("DATA_UPLOAD_MAX_NUMBER_FILES", "40")
+)
+# Верхняя граница тела запроса для не-file полей (12 МБ).
+DATA_UPLOAD_MAX_MEMORY_SIZE = int(
+    os.getenv("DATA_UPLOAD_MAX_MEMORY_SIZE", str(12 * 1024 * 1024))
+)
+FILE_UPLOAD_MAX_MEMORY_SIZE = int(
+    os.getenv("FILE_UPLOAD_MAX_MEMORY_SIZE", str(5 * 1024 * 1024))
+)
+
 
 # ---------------------------------------------------------------------------
 # CORS / CSRF / безопасность (этап 6)
@@ -255,6 +278,10 @@ CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS")
 # За nginx запрос приходит по http, но снаружи был https — сообщаем Django.
 if os.getenv("USE_X_FORWARDED_PROTO", "False") == "True":
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+# Адреса reverse-proxy, которым можно доверять X-Forwarded-For/X-Real-IP.
+# Пусто = заголовкам не доверяем вообще (безопасный вариант по умолчанию).
+TRUSTED_PROXY_IPS = env_list("TRUSTED_PROXY_IPS")
 
 if not DEBUG:
     SECURE_CONTENT_TYPE_NOSNIFF = True

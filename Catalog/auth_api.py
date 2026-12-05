@@ -4,7 +4,6 @@ import logging
 from urllib.parse import urlencode, urlparse
 
 import requests
-from django import forms
 from django.conf import settings
 from django.contrib.auth import (
     authenticate,
@@ -50,8 +49,10 @@ from .auth import (
     verify_totp,
 )
 from .models import ApiToken, EmailCode, Tea, TeaImage
+from .net import client_ip, is_direct_loopback
 from .qr import qr_data_uri
 from .serializers import TeaImportSerializer
+from .uploads import ensure_gallery_capacity, validate_image_upload
 from tea_larder.version import __version__
 
 LOGGER = logging.getLogger(__name__)
@@ -59,7 +60,7 @@ User = get_user_model()
 
 
 def _ip(request) -> str | None:
-    return request.META.get("REMOTE_ADDR") or None
+    return client_ip(request)
 
 
 def user_payload(user) -> dict:
@@ -708,16 +709,16 @@ class GoogleDesktopExchangeView(APIView):
 class ImportLocalTeaView(APIView):
     """Приём сорта из онлайн-аккаунта в локальную базу.
 
-    Доступен только в локальном режиме и только с loopback: это перенос
-    на машину пользователя, а не публичный импорт.
+    Доступен только в локальном режиме, только с loopback и только
+    аутентифицированному пользователю: это перенос на машину пользователя,
+    а не публичный импорт. Без IsAuthenticated анонимный запрос к локальному
+    порту (в том числе через reverse-proxy) мог создавать записи и файлы.
     """
 
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        if settings.DEPLOYMENT_MODE != "local" or request.META.get(
-            "REMOTE_ADDR"
-        ) not in {"127.0.0.1", "::1", "localhost"}:
+        if settings.DEPLOYMENT_MODE != "local" or not is_direct_loopback(request):
             return Response(
                 {"detail": "Локальный импорт доступен только на этой машине."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -736,17 +737,19 @@ class ImportLocalTeaView(APIView):
             tea = Tea.objects.create(owner=None, source_key=source_key, **values)
         created_images = 0
         if created:
-            if request.FILES.get("photo"):
+            photo = request.FILES.get("photo")
+            if photo:
                 try:
-                    forms.ImageField().clean(request.FILES["photo"])
+                    validate_image_upload(photo)
                 except ValidationError:
                     pass
                 else:
-                    tea.photo = request.FILES["photo"]
+                    tea.photo = photo
                     tea.save(update_fields=["photo"])
             for upload in request.FILES.getlist("images"):
                 try:
-                    forms.ImageField().clean(upload)
+                    validate_image_upload(upload)
+                    ensure_gallery_capacity(tea)
                 except ValidationError:
                     continue
                 TeaImage.objects.create(tea=tea, image=upload)
@@ -801,10 +804,11 @@ class ImportImageView(APIView):
                 {"image": ["Файл не передан."]}, status=status.HTTP_400_BAD_REQUEST
             )
         try:
-            forms.ImageField().clean(upload)
-        except ValidationError:
+            validate_image_upload(upload)
+            ensure_gallery_capacity(tea)
+        except ValidationError as exc:
             return Response(
-                {"image": ["Это не изображение."]},
+                {"image": exc.messages},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         image = TeaImage.objects.create(tea=tea, image=upload)

@@ -202,6 +202,15 @@ def _keyring_account(base_url: str) -> str:
     return f"token:{base_url.rstrip('/')}"
 
 
+def local_credentials() -> tuple[str, str] | None:
+    """Basic-пара локального API-пользователя (из .env или desktop.runtime)."""
+    username = os.getenv("TEA_API_USER", "").strip()
+    password = os.getenv("TEA_API_PASSWORD", "")
+    if username and password:
+        return username, password
+    return None
+
+
 def save_token(base_url: str, token: str) -> None:
     try:
         import keyring
@@ -1926,6 +1935,12 @@ class OnlineToLocalWindow(ctk.CTkToplevel):
         try:
             headers = {"Authorization": f"Token {self.token}"}
             verify = _tls_verify()
+            local_auth = local_credentials()
+            if local_auth is None:
+                raise AuthError(
+                    "Локальный сервер требует Basic-аутентификацию: "
+                    "задайте TEA_API_USER и TEA_API_PASSWORD."
+                )
             teas = self._fetch_source(headers, verify)
             total = len(teas)
             created = 0
@@ -1966,6 +1981,7 @@ class OnlineToLocalWindow(ctk.CTkToplevel):
                     f"{LOCAL_URL}/api/import/local/teas/",
                     data=data,
                     files=files or None,
+                    auth=local_auth,
                     timeout=60,
                 )
                 if response.status_code >= 400:

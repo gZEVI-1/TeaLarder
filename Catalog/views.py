@@ -25,6 +25,7 @@ from shared.groups import (
 from .forms import TeaUploadForm
 from .models import REGIONS, TEA_TYPES, Profile, Tea, TeaImage
 from .serializers import TeaImageSerializer, TeaSerializer
+from .uploads import ensure_gallery_capacity, validate_image_upload
 
 from django.utils import timezone
 from datetime import timedelta
@@ -739,12 +740,12 @@ def upload_view(request):
                 tea.save()
                 cover_saved = True
 
-            image_field = forms.ImageField()
             created = 0
             skipped: list[str] = []
             for upload in request.FILES.getlist("images"):
                 try:
-                    image_field.clean(upload)
+                    validate_image_upload(upload)
+                    ensure_gallery_capacity(tea)
                 except forms.ValidationError:
                     skipped.append(upload.name)
                     continue

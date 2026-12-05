@@ -1,11 +1,19 @@
 from django.conf import settings
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from .models import Tea, TeaImage
+from .uploads import ensure_gallery_capacity, validate_image_upload
 
 
 class TeaImageSerializer(serializers.ModelSerializer):
     image = serializers.ImageField(use_url=True)
+
+    def validate_image(self, image):
+        try:
+            return validate_image_upload(image)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages) from exc
 
     def validate_tea(self, tea):
         """Нельзя прикрепить изображение к чужому сорту."""
@@ -18,6 +26,16 @@ class TeaImageSerializer(serializers.ModelSerializer):
         if settings.DEPLOYMENT_MODE != "cloud" and tea.owner_id is None:
             return tea
         raise serializers.ValidationError("Сорт недоступен.")
+
+    def validate(self, attrs):
+        # Лимит проверяем только при создании: PATCH уже существующей
+        # картинки не должен упираться в заполненную галерею.
+        if self.instance is None:
+            try:
+                ensure_gallery_capacity(attrs["tea"])
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError(exc.messages) from exc
+        return attrs
 
     class Meta:
         model = TeaImage
@@ -33,6 +51,14 @@ class TeaSerializer(serializers.ModelSerializer):
     created_at = serializers.DateTimeField(required=False, allow_null=True)
     source_key = serializers.UUIDField(read_only=True)
     images = TeaImageSerializer(many=True, read_only=True)
+
+    def validate_photo(self, photo):
+        if photo in (None, ""):
+            return photo
+        try:
+            return validate_image_upload(photo)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages) from exc
 
     class Meta:
         model = Tea
