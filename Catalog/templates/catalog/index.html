@@ -62,37 +62,79 @@
             <input type="hidden" name="sort" value="{{ sort_param }}">
             <input type="hidden" name="dir" value="{{ dir_param }}">
             {% if filters.available %}<input type="hidden" name="available" value="1">{% endif %}
+            {% if filters.group %}<input type="hidden" name="group" value="{{ filters.group }}">{% endif %}
 
             <div class="filter-selects">
-              <label class="filter-field">Тип
-                <select name="type">
-                  <option value="">Все типы</option>
-                  {% for option in filter_options.types %}
-                    <option value="{{ option.key }}"{% if filters.type == option.key %} selected{% endif %}>{{ option.label }} ({{ option.count }})</option>
-                  {% endfor %}
-                </select>
-              </label>
+              <div class="filter-field">Тип
+                <details class="multi-select">
+                  <summary>
+                    <span>{% if filters.types %}{% if filters.types|length == 1 %}{{ filter_labels.types|join:", " }}{% else %}Выбрано: {{ filters.types|length }}{% endif %}{% else %}Все типы{% endif %}</span>
+                    <svg class="icon multi-chevron"><use href="#i-down"/></svg>
+                  </summary>
+                  <div class="multi-panel">
+                    <div class="multi-options">
+                      {% for option in filter_options.types %}
+                        <label class="multi-option">
+                          <input type="checkbox" name="type" value="{{ option.key }}"{% if option.key in filters.types %} checked{% endif %}>
+                          <span class="multi-label">{{ option.label }}</span>
+                          <span class="multi-count">{{ option.count }}</span>
+                        </label>
+                      {% endfor %}
+                    </div>
+                    <div class="multi-actions">
+                      <a class="multi-reset" href="{{ filter_reset_urls.types }}">Сбросить</a>
+                      <button class="multi-apply" type="submit">Показать</button>
+                    </div>
+                  </div>
+                </details>
+              </div>
 
-              <label class="filter-field">Регион
-                <select name="region">
-                  <option value="">Все регионы</option>
-                  {% for option in filter_options.regions %}
-                    <option value="{{ option.code }}"{% if filters.region == option.code %} selected{% endif %}>{{ option.label }}</option>
-                  {% endfor %}
-                </select>
-              </label>
+              <div class="filter-field">Регион
+                <details class="multi-select">
+                  <summary>
+                    <span>{% if filters.regions %}{% if filters.regions|length == 1 %}{{ filter_labels.regions|join:", " }}{% else %}Выбрано: {{ filters.regions|length }}{% endif %}{% else %}Все регионы{% endif %}</span>
+                    <svg class="icon multi-chevron"><use href="#i-down"/></svg>
+                  </summary>
+                  <div class="multi-panel">
+                    <div class="multi-options">
+                      {% for option in filter_options.regions %}
+                        <label class="multi-option">
+                          <input type="checkbox" name="region" value="{{ option.code }}"{% if option.code in filters.regions %} checked{% endif %}>
+                          <span class="multi-label">{{ option.label }}</span>
+                        </label>
+                      {% endfor %}
+                    </div>
+                    <div class="multi-actions">
+                      <a class="multi-reset" href="{{ filter_reset_urls.regions }}">Сбросить</a>
+                      <button class="multi-apply" type="submit">Показать</button>
+                    </div>
+                  </div>
+                </details>
+              </div>
 
-              <label class="filter-field">Год
-                <select name="year">
-                  <option value="">Все годы</option>
-                  {% for year in filter_options.years %}
-                    <option value="{{ year }}"{% if filters.year == year %} selected{% endif %}>{{ year }}</option>
-                  {% endfor %}
-                </select>
-              </label>
+              <div class="filter-field">Год
+                <details class="multi-select">
+                  <summary>
+                    <span>{% if filters.years %}{% if filters.years|length == 1 %}{{ filter_labels.years|join:", " }}{% else %}Выбрано: {{ filters.years|length }}{% endif %}{% else %}Все годы{% endif %}</span>
+                    <svg class="icon multi-chevron"><use href="#i-down"/></svg>
+                  </summary>
+                  <div class="multi-panel">
+                    <div class="multi-options">
+                      {% for year in filter_options.years %}
+                        <label class="multi-option">
+                          <input type="checkbox" name="year" value="{{ year }}"{% if year in filters.years %} checked{% endif %}>
+                          <span class="multi-label">{{ year }}</span>
+                        </label>
+                      {% endfor %}
+                    </div>
+                    <div class="multi-actions">
+                      <a class="multi-reset" href="{{ filter_reset_urls.years }}">Сбросить</a>
+                      <button class="multi-apply" type="submit">Показать</button>
+                    </div>
+                  </div>
+                </details>
+              </div>
             </div>
-
-            <noscript><button class="filter-submit" type="submit">Показать</button></noscript>
           </form>
         </section>
 

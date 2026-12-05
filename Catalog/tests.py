@@ -508,6 +508,43 @@ class VitrineViewTests(TestCase):
         self.assertIn("sort=price", response.context["available_toggle_url"])
         self.assertNotIn("available=1", response.context["available_toggle_url"])
 
+    def test_multiple_filter_values_are_combined(self):
+        red = Tea.objects.create(
+            name="Красный",
+            place_of_purchase="магазин",
+            tea_type="red",
+            place_of_harvest="Yunnan",
+            year_of_harvest=2023,
+        )
+        response = self.client.get(
+            reverse("index") + "?type=green&type=red"
+        )
+        ids = {tea.pk for tea in response.context["teas"]}
+        self.assertEqual(ids, {self.tea.pk, red.pk})
+        self.assertEqual(
+            response.context["filters"]["types"], {"green", "red"}
+        )
+        self.assertIn("Зеленый", response.context["filters_summary"])
+        self.assertIn("Красный", response.context["filters_summary"])
+        self.assertEqual(
+            response.context["filter_labels"]["types"],
+            ["Зеленый", "Красный"],
+        )
+        html = response.content.decode("utf-8")
+        self.assertIn('name="type" value="green" checked', html)
+        self.assertIn('name="type" value="red" checked', html)
+
+        response = self.client.get(
+            reverse("index")
+            + "?region=Zhejiang&region=Yunnan&year=2024&year=2023"
+        )
+        ids = {tea.pk for tea in response.context["teas"]}
+        self.assertEqual(ids, {self.tea.pk, red.pk})
+        self.assertEqual(
+            response.context["filters"]["regions"], {"Zhejiang", "Yunnan"}
+        )
+        self.assertEqual(response.context["filters"]["years"], {2024, 2023})
+
     def test_type_region_and_year_filters(self):
         oolong = Tea.objects.create(
             name="Габа",

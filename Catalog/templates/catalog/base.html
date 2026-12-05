@@ -387,7 +387,7 @@
     .filter-form { margin: .25rem 0 0; }
     .filter-selects {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-columns: minmax(0, 1fr);
       gap: .45rem .4rem;
     }
     .filter-field {
@@ -419,6 +419,126 @@
     .filter-field select:focus-visible {
       outline: 2px solid var(--tea-accent);
       outline-offset: 1px;
+    }
+
+    /* Множественный выбор: раскрывающийся список флажков. */
+    .multi-select {
+      width: 100%;
+      min-width: 0;
+      font-weight: 500;
+      letter-spacing: 0;
+      text-transform: none;
+    }
+    .multi-select > summary {
+      list-style: none;
+      display: flex;
+      align-items: center;
+      gap: .35rem;
+      width: 100%;
+      min-width: 0;
+      padding: .34rem .4rem;
+      border: 1px solid var(--tea-border);
+      border-radius: .5rem;
+      background: var(--tea-bg);
+      color: var(--tea-text);
+      font-size: .82rem;
+      font-weight: 500;
+      cursor: pointer;
+      user-select: none;
+    }
+    .multi-select > summary::-webkit-details-marker { display: none; }
+    .multi-select > summary:hover { border-color: #d6cbb2; }
+    .multi-select[open] > summary {
+      border-color: var(--tea-accent);
+      outline: 2px solid rgba(95, 117, 52, .14);
+      outline-offset: 1px;
+    }
+    .multi-select > summary > span {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .multi-chevron {
+      flex: 0 0 auto;
+      margin-left: auto;
+      width: .8rem;
+      height: .8rem;
+      color: var(--tea-muted);
+      transition: transform .15s ease;
+    }
+    .multi-select[open] .multi-chevron { transform: rotate(180deg); }
+    .multi-panel {
+      margin-top: .3rem;
+      padding: .4rem;
+      max-height: 270px;
+      overflow: auto;
+      border: 1px solid var(--tea-border);
+      border-radius: .6rem;
+      background: var(--tea-surface);
+      box-shadow: var(--tea-shadow-soft);
+    }
+    .multi-options {
+      display: flex;
+      flex-direction: column;
+      gap: .05rem;
+    }
+    .multi-option {
+      display: flex;
+      align-items: center;
+      gap: .4rem;
+      padding: .25rem .3rem;
+      border-radius: .35rem;
+      font-size: .82rem;
+      color: var(--tea-text);
+      cursor: pointer;
+    }
+    .multi-option:hover { background: var(--tea-soft); }
+    .multi-option input {
+      flex: 0 0 auto;
+      width: 15px;
+      height: 15px;
+      margin: 0;
+      accent-color: var(--tea-accent);
+    }
+    .multi-label {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .multi-count {
+      margin-left: auto;
+      color: var(--tea-muted);
+      font-size: .72rem;
+    }
+    .multi-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: .5rem;
+      margin-top: .35rem;
+      padding-top: .4rem;
+      border-top: 1px dashed var(--tea-border);
+    }
+    .multi-reset {
+      font-size: .75rem;
+      color: var(--tea-muted);
+      text-decoration: none;
+    }
+    .multi-reset:hover { color: var(--tea-danger); }
+    .multi-apply {
+      padding: .25rem .65rem;
+      border: 1px solid var(--tea-accent);
+      border-radius: .45rem;
+      background: var(--tea-accent);
+      color: #fff;
+      font: inherit;
+      font-size: .78rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .multi-apply:hover {
+      background: var(--tea-accent-hover);
+      border-color: var(--tea-accent-hover);
     }
     .filter-submit {
       margin-top: .45rem;
@@ -883,7 +1003,7 @@
       .sort-panel { position: static; }
       .catalog-sidebar { position: static; }
       .sort-panel-body { gap: .9rem; }
-      .filter-selects { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .filter-selects { grid-template-columns: minmax(0, 1fr); gap: .35rem; }
       .filter-field:first-child { grid-column: auto; }
       .fact { grid-template-columns: 2.1rem minmax(0, 1fr); }
       .fact dd { grid-column: 2; }
@@ -908,9 +1028,13 @@
       .panel-block-head { padding-bottom: .35rem; font-size: .62rem; }
       .filter-switch { padding: .3rem .3rem; gap: .45rem; font-size: .82rem; }
       .filter-count { font-size: .68rem; }
-      .filter-selects { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .35rem; }
+      .filter-selects { grid-template-columns: minmax(0, 1fr); gap: .35rem; }
       .filter-field:first-child { grid-column: 1 / -1; }
       .filter-field select { padding: .3rem .35rem; font-size: .78rem; }
+      .multi-select > summary { padding: .3rem .35rem; font-size: .78rem; }
+      .multi-panel { max-height: 220px; padding: .35rem; }
+      .multi-option { font-size: .78rem; }
+      .multi-apply { font-size: .74rem; }
       .filter-submit { font-size: .76rem; }
       .sort-criterion { padding: .25rem .3rem; gap: .3rem; }
       .sort-priority { width: 1.05rem; height: 1.05rem; font-size: .62rem; }
@@ -1003,7 +1127,7 @@
 
   <nav class="navbar navbar-expand navbar-tea sticky-top shadow-sm">
     <div class="container">
-      <a class="navbar-brand" href="{{ home_url|default:'/' }}" aria-label="Чайная кладовая">
+      <a class="navbar-brand" href="{% url 'index' %}" aria-label="Чайная кладовая">
         <img class="brand-logo" src="{% static 'catalog/brand/logo.png' %}"
              width="38" height="38" alt="" aria-hidden="true">
         <span class="brand-name">

@@ -99,39 +99,53 @@ def _sort_params(request) -> list[tuple[str, str]]:
 
 
 def _filter_params(request) -> dict:
-    """?available=1&type=oolong&region=Yunnan&year=2024."""
+    """Разбирает фильтры витрины, поддерживая несколько значений.
+
+    Один параметр — один вариант, поэтому ``?type=green&type=red`` даёт
+    набор из двух типов; старые ссылки с одним ``type=`` работают как раньше.
+    """
     available = request.GET.get("available", "").strip().lower() in (
         "1",
         "true",
         "on",
         "yes",
     )
-    type_key = request.GET.get("type", "").strip()
-    if type_key not in TYPE_LABELS:
-        type_key = ""
+
+    types = {
+        value.strip()
+        for value in request.GET.getlist("type")
+        if value.strip() in TYPE_LABELS
+    }
     group_key = request.GET.get("group", "").strip()
     if group_key not in GROUP_TYPES:
         group_key = ""
-    year_raw = request.GET.get("year", "").strip()
-    year = int(year_raw) if year_raw.isdigit() else None
+    regions = {
+        value.strip()
+        for value in request.GET.getlist("region")
+        if value.strip()
+    }
+    years: set[int] = set()
+    for value in request.GET.getlist("year"):
+        raw = value.strip()
+        if raw.isdigit():
+            years.add(int(raw))
     return {
         "available": available,
-        "type": type_key,
+        "types": types,
         "group": group_key,
-        "region": request.GET.get("region", "").strip(),
-        "year": year,
+        "regions": regions,
+        "years": years,
     }
 
 
 def _filters_active(filters: dict) -> int:
-    return sum(
-        (
-            bool(filters["available"]),
-            bool(filters["type"]),
-            bool(filters["group"]),
-            bool(filters["region"]),
-            filters["year"] is not None,
-        )
+    """Сколько значений фильтров выбрано (для бейджа панели)."""
+    return (
+        int(bool(filters["available"]))
+        + len(filters["types"])
+        + int(bool(filters["group"]))
+        + len(filters["regions"])
+        + len(filters["years"])
     )
 
 
@@ -149,11 +163,14 @@ def _catalog_url(sorts: list[tuple[str, str]], filters: dict) -> str:
     ]
     if filters["available"]:
         params.append(("available", "1"))
-    for key in ("type", "group", "region"):
-        if filters[key]:
-            params.append((key, filters[key]))
-    if filters["year"] is not None:
-        params.append(("year", str(filters["year"])))
+    for code in sorted(filters["types"]):
+        params.append(("type", code))
+    if filters["group"]:
+        params.append(("group", filters["group"]))
+    for code in sorted(filters["regions"]):
+        params.append(("region", code))
+    for year in sorted(filters["years"], reverse=True):
+        params.append(("year", str(year)))
     return "?" + urlencode(params)
 
 
@@ -175,14 +192,14 @@ def _order_teas(queryset, sorts: list[tuple[str, str]]):
 def _apply_filters(queryset, filters: dict, exclude: str | None = None):
     if exclude != "available" and filters["available"]:
         queryset = queryset.filter(availability=True)
-    if exclude != "type" and filters["type"]:
-        queryset = queryset.filter(tea_type=filters["type"])
+    if exclude != "type" and filters["types"]:
+        queryset = queryset.filter(tea_type__in=filters["types"])
     if exclude != "group" and filters["group"]:
         queryset = queryset.filter(tea_type__in=GROUP_TYPES[filters["group"]])
-    if exclude != "region" and filters["region"]:
-        queryset = queryset.filter(place_of_harvest=filters["region"])
-    if exclude != "year" and filters["year"] is not None:
-        queryset = queryset.filter(year_of_harvest=filters["year"])
+    if exclude != "region" and filters["regions"]:
+        queryset = queryset.filter(place_of_harvest__in=filters["regions"])
+    if exclude != "year" and filters["years"]:
+        queryset = queryset.filter(year_of_harvest__in=filters["years"])
     return queryset
 
 
@@ -210,13 +227,12 @@ def _filter_options(filters: dict, base_queryset=None) -> dict:
         for code, label in TEA_TYPES
         if type_counts.get(code)
     ]
-    if filters["type"] and not any(
-        item["key"] == filters["type"] for item in types
-    ):
+    known_types = {item["key"] for item in types}
+    for code in sorted(filters["types"] - known_types):
         types.append(
             {
-                "key": filters["type"],
-                "label": TYPE_LABELS[filters["type"]],
+                "key": code,
+                "label": TYPE_LABELS.get(code, code),
                 "count": 0,
             }
         )
@@ -238,16 +254,15 @@ def _filter_options(filters: dict, base_queryset=None) -> dict:
             region_by_label.items(), key=lambda item: item[0].casefold()
         )
     ]
-    if filters["region"] and not any(
-        item["code"] == filters["region"] for item in regions
-    ):
+    known_regions = {item["code"] for item in regions}
+    for code in sorted(filters["regions"] - known_regions):
         regions.append(
             {
-                "code": filters["region"],
-                "label": REGION_LABELS.get(filters["region"], filters["region"]),
+                "code": code,
+                "label": REGION_LABELS.get(code, code),
             }
         )
-        regions.sort(key=lambda item: item["label"].casefold())
+    regions.sort(key=lambda item: item["label"].casefold())
 
     year_values = {
         year
@@ -259,10 +274,7 @@ def _filter_options(filters: dict, base_queryset=None) -> dict:
             .distinct()
         )
     }
-    years = sorted(year_values, reverse=True)
-    if filters["year"] is not None and filters["year"] not in years:
-        years.append(filters["year"])
-        years.sort(reverse=True)
+    years = sorted(year_values | filters["years"], reverse=True)
 
     return {"types": types, "regions": regions, "years": years}
 
@@ -352,27 +364,37 @@ def _sort_context(sorts: list[tuple[str, str]], filters: dict) -> dict:
     }
 
 
-def _filters_summary(filters: dict, options: dict) -> str:
+def _filters_summary(filters: dict) -> str:
     parts = []
     if filters["available"]:
         parts.append("в наличии")
     if filters["group"]:
         parts.append(GROUP_LABELS.get(filters["group"], filters["group"]))
-    if filters["type"]:
-        parts.append(TYPE_LABELS.get(filters["type"], filters["type"]))
-    if filters["region"]:
+    if filters["types"]:
         parts.append(
-            next(
-                (
-                    option["label"]
-                    for option in options["regions"]
-                    if option["code"] == filters["region"]
-                ),
-                REGION_LABELS.get(filters["region"], filters["region"]),
+            ", ".join(
+                sorted(
+                    (TYPE_LABELS.get(code, code) for code in filters["types"]),
+                    key=str.casefold,
+                )
             )
         )
-    if filters["year"] is not None:
-        parts.append(str(filters["year"]))
+    if filters["regions"]:
+        parts.append(
+            ", ".join(
+                sorted(
+                    (
+                        REGION_LABELS.get(code, code)
+                        for code in filters["regions"]
+                    ),
+                    key=str.casefold,
+                )
+            )
+        )
+    if filters["years"]:
+        parts.append(
+            ", ".join(str(year) for year in sorted(filters["years"], reverse=True))
+        )
     return " · ".join(parts)
 
 
@@ -383,10 +405,29 @@ def _filter_context(
 ) -> dict:
     available_toggle = _with_filters(filters, available=not filters["available"])
     active_filters = _filters_active(filters)
+    type_labels = sorted(
+        (TYPE_LABELS.get(code, code) for code in filters["types"]),
+        key=str.casefold,
+    )
+    region_labels = sorted(
+        (REGION_LABELS.get(code, code) for code in filters["regions"]),
+        key=str.casefold,
+    )
+    year_labels = [str(year) for year in sorted(filters["years"], reverse=True)]
     return {
         "filters": filters,
-        "filters_summary": _filters_summary(filters, options),
+        "filters_summary": _filters_summary(filters),
         "filter_options": options,
+        "filter_labels": {
+            "types": type_labels,
+            "regions": region_labels,
+            "years": year_labels,
+        },
+        "filter_reset_urls": {
+            "types": _catalog_url(sorts, _with_filters(filters, types=set())),
+            "regions": _catalog_url(sorts, _with_filters(filters, regions=set())),
+            "years": _catalog_url(sorts, _with_filters(filters, years=set())),
+        },
         "filters_active": active_filters,
         "available_toggle_url": _catalog_url(sorts, available_toggle),
         "filters_reset_url": _catalog_url(sorts, _filter_params_empty()),
@@ -399,10 +440,10 @@ def _filter_context(
 def _filter_params_empty() -> dict:
     return {
         "available": False,
-        "type": "",
+        "types": set(),
         "group": "",
-        "region": "",
-        "year": None,
+        "regions": set(),
+        "years": set(),
     }
 
 
