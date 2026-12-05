@@ -25,6 +25,14 @@ def env_list(name: str, default: str = "") -> list[str]:
     return [item.strip() for item in raw.split(",") if item.strip()]
 
 
+def env_bool(name: str, default: bool = False) -> bool:
+    """Булева переменная окружения: 1/true/yes/on."""
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
@@ -307,11 +315,35 @@ if os.getenv("USE_X_FORWARDED_PROTO", "False") == "True":
 # Пусто = заголовкам не доверяем вообще (безопасный вариант по умолчанию).
 TRUSTED_PROXY_IPS = env_list("TRUSTED_PROXY_IPS")
 
+# ---------------------------------------------------------------------------
+# HTTPS, HSTS и cookies (этап 9: закрытие отчёта по безопасности)
+# ---------------------------------------------------------------------------
+# В локальном режиме сайт слушает http://127.0.0.1, поэтому принудительный
+# https сломал бы вход. В self_hosted/cloud HTTPS обязателен по умолчанию;
+# при нестандартной схеме значения переопределяются в .env.
+_HTTPS_DEFAULT = not DEBUG and DEPLOYMENT_MODE in {"self_hosted", "cloud"}
+
+SECURE_SSL_REDIRECT = env_bool("SECURE_SSL_REDIRECT", _HTTPS_DEFAULT)
+SECURE_HSTS_SECONDS = int(
+    os.getenv("SECURE_HSTS_SECONDS", "31536000" if _HTTPS_DEFAULT else "0")
+)
+SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool(
+    "SECURE_HSTS_INCLUDE_SUBDOMAINS", _HTTPS_DEFAULT
+)
+SECURE_HSTS_PRELOAD = env_bool("SECURE_HSTS_PRELOAD", _HTTPS_DEFAULT)
+
+# Явный SameSite для сессионной и CSRF-куки. Lax не ломает обычные переходы,
+# но не отправляет куку с POST-запросов со сторонних сайтов (CSRF-защита).
+SESSION_COOKIE_SAMESITE = os.getenv("SESSION_COOKIE_SAMESITE", "Lax")
+CSRF_COOKIE_SAMESITE = os.getenv("CSRF_COOKIE_SAMESITE", "Lax")
+SESSION_COOKIE_HTTPONLY = True
+CSRF_COOKIE_HTTPONLY = False  # шаблоны читают csrftoken для fetch
+SESSION_COOKIE_SECURE = env_bool("SECURE_COOKIES", _HTTPS_DEFAULT)
+CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
+SECURE_REFERRER_POLICY = "same-origin"
+
 if not DEBUG:
     SECURE_CONTENT_TYPE_NOSNIFF = True
     X_FRAME_OPTIONS = "DENY"
-    SECURE_SSL_REDIRECT = os.getenv("SECURE_SSL_REDIRECT", "False") == "True"
-    SESSION_COOKIE_SECURE = os.getenv("SECURE_COOKIES", "False") == "True"
-    CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
 
 
