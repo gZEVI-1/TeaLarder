@@ -82,6 +82,9 @@ LOGOUT_REDIRECT_URL = "/"
 REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': [
         # 'rest_framework.permissions.AllowAny',
+        # Чтение открыто (витрина и локальный режим без аккаунта), запись —
+        # только аутентифицированным. Явные permission_classes во вью
+        # остаются, это значение — страховка для новых эндпоинтов.
         'rest_framework.permissions.IsAuthenticatedOrReadOnly',
     ],
     'DEFAULT_AUTHENTICATION_CLASSES': [
@@ -91,6 +94,27 @@ REST_FRAMEWORK = {
     ],
     'DEFAULT_PAGINATION_CLASS': 'Catalog.pagination.TeaPagination',
     'PAGE_SIZE': 20,
+    # Глобальный предохранитель от флуда. Точечные лимиты для входа,
+    # регистрации и e-mail-кодов задаются через throttle_scope во вью.
+    'DEFAULT_THROTTLE_CLASSES': [
+        'rest_framework.throttling.AnonRateThrottle',
+        'rest_framework.throttling.UserRateThrottle',
+    ],
+    'DEFAULT_THROTTLE_RATES': {
+        'anon': os.getenv('THROTTLE_ANON', '6000/min'),
+        'user': os.getenv('THROTTLE_USER', '20000/min'),
+        'login': os.getenv('THROTTLE_LOGIN', '30/min'),
+        'login_2fa': os.getenv('THROTTLE_LOGIN_2FA', '30/min'),
+        'register': os.getenv('THROTTLE_REGISTER', '30/hour'),
+        'email_code': os.getenv('THROTTLE_EMAIL_CODE', '30/hour'),
+        'email_code_verify': os.getenv('THROTTLE_EMAIL_CODE_VERIFY', '60/hour'),
+        'password_reset': os.getenv('THROTTLE_PASSWORD_RESET', '30/hour'),
+        'password_set': os.getenv('THROTTLE_PASSWORD_SET', '30/hour'),
+        'two_factor': os.getenv('THROTTLE_TWO_FACTOR', '60/hour'),
+        'import': os.getenv('THROTTLE_IMPORT', '600/hour'),
+        'import_local': os.getenv('THROTTLE_IMPORT_LOCAL', '300/hour'),
+        'upload': os.getenv('THROTTLE_UPLOAD', '300/hour'),
+    },
 }
 
 INSTALLED_APPS = [

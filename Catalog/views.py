@@ -25,6 +25,7 @@ from shared.groups import (
 from .forms import TeaUploadForm
 from .models import REGIONS, TEA_TYPES, Profile, Tea, TeaImage
 from .serializers import TeaImageSerializer, TeaSerializer
+from .throttles import WriteRateThrottle
 from .uploads import ensure_gallery_capacity, validate_image_upload
 
 from django.utils import timezone
@@ -418,6 +419,8 @@ class TeaViewSet(viewsets.ModelViewSet):
     queryset = Tea.objects.prefetch_related('images').all()
     serializer_class = TeaSerializer
     permission_classes = [IsAuthenticatedOrReadOnly]
+    # Чтение не ограничиваем, запись — да: она создаёт записи и файлы.
+    throttle_classes = [WriteRateThrottle]
 
     def get_queryset(self):
         return _visible_teas(self.request.user).prefetch_related('images')
@@ -472,6 +475,7 @@ class TeaImageViewSet(viewsets.ModelViewSet):
 
     serializer_class = TeaImageSerializer
     permission_classes = [IsAuthenticatedOrReadOnly]
+    throttle_classes = [WriteRateThrottle]
     pagination_class = None
 
     def get_queryset(self):

@@ -21,6 +21,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from .auth import (
@@ -135,6 +136,8 @@ class MetaView(APIView):
 
 class RegisterView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "register"
 
     def post(self, request):
         if not settings.REGISTRATION_OPEN:
@@ -182,6 +185,8 @@ class RegisterView(APIView):
 
 class LoginView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "login"
 
     def post(self, request):
         email = normalize_email(request.data.get("email"))
@@ -216,6 +221,8 @@ class LoginView(APIView):
 
 class Login2FAView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "login_2fa"
 
     def post(self, request):
         payload = unsign_payload(request.data.get("challenge") or "", max_age=300)
@@ -234,6 +241,13 @@ class Login2FAView(APIView):
         if profile.email_verified_at is None and not user.is_superuser:
             return Response(_verification_payload(user))
 
+        throttle_key = f"2fa:{user.pk}:{_ip(request)}"
+        if login_throttled(throttle_key):
+            return Response(
+                {"detail": "Слишком много попыток. Подождите минуту."},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+
         matched = verify_totp(profile.totp_secret, code) or consume_recovery_code(
             profile, code
         )
@@ -242,10 +256,12 @@ class Login2FAView(APIView):
             email_record = verify_email_code(user.email, "2fa", code)
             matched = email_record is not None
         if not matched:
+            note_login_failure(throttle_key)
             return Response(
                 {"detail": "Неверный код."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        clear_login_failures(throttle_key)
         if email_record is not None:
             email_record.delete()
         return Response({"token": issue_token(user), "user": user_payload(user)})
@@ -253,6 +269,8 @@ class Login2FAView(APIView):
 
 class EmailCodeRequestView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "email_code"
 
     def post(self, request):
         email = normalize_email(request.data.get("email"))
@@ -283,6 +301,8 @@ class EmailCodeRequestView(APIView):
 
 class EmailCodeVerifyView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "email_code_verify"
 
     def post(self, request):
         email = normalize_email(request.data.get("email"))
@@ -334,6 +354,8 @@ class EmailCodeVerifyView(APIView):
 
 class PasswordResetConfirmView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "password_reset"
 
     def post(self, request):
         user = check_password_reset_token(request.data.get("reset_token") or "")
@@ -356,6 +378,8 @@ class PasswordSetView(APIView):
     """Задать пароль после входа через Google или сменить текущий."""
 
     permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "password_set"
 
     def post(self, request):
         new_password = request.data.get("new_password") or ""
@@ -422,6 +446,8 @@ class LogoutView(APIView):
 
 class TwoFactorSetupView(APIView):
     permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "two_factor"
 
     def post(self, request):
         profile = profile_for(request.user)
@@ -444,6 +470,8 @@ class TwoFactorSetupView(APIView):
 
 class TwoFactorConfirmView(APIView):
     permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "two_factor"
 
     def post(self, request):
         profile = profile_for(request.user)
@@ -465,6 +493,8 @@ class TwoFactorConfirmView(APIView):
 
 class TwoFactorDisableView(APIView):
     permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "two_factor"
     def post(self, request):
         profile = profile_for(request.user)
         if not profile.totp_enabled:
@@ -495,6 +525,8 @@ class TwoFactorDisableView(APIView):
 
 class EmailTwoFactorView(APIView):
     permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "two_factor"
 
     def post(self, request):
         profile = profile_for(request.user)
@@ -716,6 +748,8 @@ class ImportLocalTeaView(APIView):
     """
 
     permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "import_local"
 
     def post(self, request):
         if settings.DEPLOYMENT_MODE != "local" or not is_direct_loopback(request):
@@ -768,6 +802,8 @@ class ImportTeaView(APIView):
     """Импорт одного сорта из локальной базы. Идемпотентен по source_key."""
 
     permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "import"
 
     def post(self, request):
         from .views import _reject_demo_write
@@ -792,6 +828,8 @@ class ImportImageView(APIView):
     """Добавить изображение галереи к уже импортированному сорту."""
 
     permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "import"
 
     def post(self, request, pk):
         from .views import _reject_demo_write

@@ -35,11 +35,30 @@ User = get_user_model()
 CODE_TTL = timedelta(minutes=10)
 TOKEN_TTL = timedelta(days=180)
 MAX_CODE_ATTEMPTS = 5
+MAX_CODE_FAILURES = 5
+CODE_FAILURE_WINDOW_SECONDS = 60 * 60
+MAX_CODE_REQUESTS = 10
+CODE_REQUEST_WINDOW_SECONDS = 60 * 60
 CODE_RESEND_SECONDS = 60
 MAX_LOGIN_ATTEMPTS = 5
 LOGIN_WINDOW_SECONDS = 60
 
+# Если кеш недоступен, защита от брутфорса не должна «отключаться».
+# Держим флаг отказа и на минуту блокируем вход/проверку кодов: лучше
+# временно не пустить, чем разрешить неограниченный перебор.
+_CACHE_ERROR_UNTIL = 0.0
+_CACHE_ERROR_COOLDOWN = 60.0
+
 _signer = TimestampSigner(salt="tea-larder.auth")
+
+
+def _cache_degraded() -> bool:
+    return time.monotonic() < _CACHE_ERROR_UNTIL
+
+
+def _mark_cache_failure() -> None:
+    global _CACHE_ERROR_UNTIL
+    _CACHE_ERROR_UNTIL = time.monotonic() + _CACHE_ERROR_COOLDOWN
 
 
 # ---------------------------------------------------------------------------
@@ -70,13 +89,88 @@ def _new_code() -> str:
     return f"{secrets.randbelow(1_000_000):06d}"
 
 
+def _code_request_key(email: str, purpose: str) -> str:
+    return f"tea-code-requests:{normalize_email(email)}:{purpose}"
+
+
+def _code_failure_key(email: str, purpose: str) -> str:
+    return f"tea-code-failures:{normalize_email(email)}:{purpose}"
+
+
+def note_code_request(email: str, purpose: str) -> None:
+    """Считает выдачи кодов за окно, чтобы новые коды не сбрасывали лимит."""
+    if _cache_degraded():
+        return
+    key = _code_request_key(email, purpose)
+    try:
+        cache.set(
+            key,
+            int(cache.get(key, 0) or 0) + 1,
+            CODE_REQUEST_WINDOW_SECONDS,
+        )
+    except Exception:  # noqa: BLE001 — кеш не должен ронять отправку
+        LOGGER.exception("Кеш недоступен: не удалось учесть запрос кода")
+        _mark_cache_failure()
+
+
+def code_request_throttled(email: str, purpose: str) -> bool:
+    if _cache_degraded():
+        return True
+    try:
+        count = int(cache.get(_code_request_key(email, purpose), 0) or 0)
+    except Exception:  # noqa: BLE001
+        LOGGER.exception("Кеш недоступен: лимит запросов кодов отключён")
+        _mark_cache_failure()
+        return True
+    return count >= MAX_CODE_REQUESTS
+
+
+def note_code_failure(email: str, purpose: str) -> None:
+    if _cache_degraded():
+        return
+    key = _code_failure_key(email, purpose)
+    try:
+        cache.set(
+            key,
+            int(cache.get(key, 0) or 0) + 1,
+            CODE_FAILURE_WINDOW_SECONDS,
+        )
+    except Exception:  # noqa: BLE001
+        LOGGER.exception("Кеш недоступен: не удалось учесть неверный код")
+        _mark_cache_failure()
+
+
+def clear_code_failures(email: str, purpose: str) -> None:
+    try:
+        cache.delete(_code_failure_key(email, purpose))
+    except Exception:  # noqa: BLE001
+        LOGGER.exception("Кеш недоступен: не удалось сбросить ошибки кода")
+
+
+def code_failures_exceeded(email: str, purpose: str) -> bool:
+    if _cache_degraded():
+        return True
+    try:
+        count = int(cache.get(_code_failure_key(email, purpose), 0) or 0)
+    except Exception:  # noqa: BLE001
+        LOGGER.exception("Кеш недоступен: счётчик ошибок кода отключён")
+        _mark_cache_failure()
+        return True
+    return count >= MAX_CODE_FAILURES
+
+
 def code_resend_too_soon(email: str, purpose: str) -> bool:
     since = timezone.now() - timedelta(seconds=CODE_RESEND_SECONDS)
-    return EmailCode.objects.filter(
+    recent = EmailCode.objects.filter(
         email__iexact=normalize_email(email),
         purpose=purpose,
         created_at__gte=since,
     ).exists()
+    if recent:
+        return True
+    # Даже после минутной паузы нельзя запрашивать коды бесконечно:
+    # новый код не должен сбрасывать счётчик неудачных попыток входа.
+    return code_request_throttled(email, purpose)
 
 
 def issue_email_code(email: str, purpose: str, user=None, ip=None) -> None:
@@ -91,6 +185,7 @@ def issue_email_code(email: str, purpose: str, user=None, ip=None) -> None:
         expires_at=timezone.now() + CODE_TTL,
         ip=ip,
     )
+    note_code_request(email, purpose)
 
     labels = dict(EmailCode.PURPOSE_CHOICES)
     subject = "Tea Larder: код подтверждения"
@@ -112,8 +207,14 @@ def issue_email_code(email: str, purpose: str, user=None, ip=None) -> None:
 
 
 def verify_email_code(email: str, purpose: str, code: str):
-    """Возвращает запись кода при успехе или None. Считает попытки."""
+    """Возвращает запись кода при успехе или None. Считает попытки.
+
+    Счётчик ошибок живёт в кеше дольше одного кода: запрос нового кода не
+    обнуляет защиту от перебора.
+    """
     email = normalize_email(email)
+    if code_failures_exceeded(email, purpose):
+        return None
     record = (
         EmailCode.objects.filter(
             email__iexact=email,
@@ -131,17 +232,27 @@ def verify_email_code(email: str, purpose: str, code: str):
     if not hmac.compare_digest(record.code_hash, expected):
         record.attempts += 1
         record.save(update_fields=["attempts"])
+        note_code_failure(email, purpose)
         return None
+    clear_code_failures(email, purpose)
     return record
 
 
 def login_throttled(key: str) -> bool:
-    """Простой счётчик попыток входа в кеше (LocMem в разработке)."""
+    """Простой счётчик попыток входа в кеше (LocMem в разработке).
+
+    При недоступности кеша возвращает True: молча пропускать запросы
+    нельзя, иначе защита от брутфорса просто исчезает.
+    """
+    if _cache_degraded():
+        return True
     cache_key = f"tea-login:{key}"
     try:
         attempts = cache.get(cache_key, 0)
-    except Exception:  # noqa: BLE001 — кеш не должен ломать вход
-        return False
+    except Exception:  # noqa: BLE001 — защита не должна отключаться
+        LOGGER.exception("Кеш недоступен: вход временно блокируется")
+        _mark_cache_failure()
+        return True
     return attempts >= MAX_LOGIN_ATTEMPTS
 
 
@@ -150,14 +261,16 @@ def note_login_failure(key: str) -> None:
     try:
         cache.set(cache_key, cache.get(cache_key, 0) + 1, LOGIN_WINDOW_SECONDS)
     except Exception:  # noqa: BLE001
-        pass
+        LOGGER.exception("Кеш недоступен: не удалось учесть попытку входа")
+        _mark_cache_failure()
 
 
 def clear_login_failures(key: str) -> None:
     try:
         cache.delete(f"tea-login:{key}")
     except Exception:  # noqa: BLE001
-        pass
+        LOGGER.exception("Кеш недоступен: не удалось сбросить попытки входа")
+        _mark_cache_failure()
 
 
 # ---------------------------------------------------------------------------
