@@ -65,6 +65,24 @@ TEA_BASE_URL=https://tea-larder.duckdns.org
 `ALLOWED_HOSTS` локально не задан — действует умолчание
 `127.0.0.1,localhost` из `tea_larder/settings.py`.
 
+`.env` содержит пароли SMTP и Basic-auth, поэтому закройте его от других
+учётных записей:
+
+```powershell
+icacls .env /inheritance:r /grant:r "$env:USERNAME:F"
+```
+
+На Linux — `chmod 600 .env`. Локальный Basic-auth-пароль desktop-сборки
+хранится в системном keyring; `local_auth.json`, `secret.key` и `config.json`
+пишутся с правами только для владельца. За reverse-proxy добавьте адрес
+прокси в `TRUSTED_PROXY_IPS`, иначе IP клиента и лимиты будут считаться по
+адресу nginx:
+
+```dotenv
+TRUSTED_PROXY_IPS=127.0.0.1
+USE_X_FORWARDED_PROTO=True
+```
+
 База и пользователи:
 
 ```powershell

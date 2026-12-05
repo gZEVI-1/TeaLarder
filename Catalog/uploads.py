@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from django import forms
 from django.conf import settings
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 
 
@@ -75,3 +76,23 @@ def ensure_gallery_capacity(tea, extra: int = 1) -> None:
         raise ValidationError(
             f"У сорта уже {current} изображений, максимум — {limit}."
         )
+
+
+def upload_allowed(user) -> bool:
+    """Простой лимит числа POST-загрузок с одной учётной записи в час.
+
+    При недоступности кеша возвращает False: лучше временно отклонить
+    загрузку, чем оставить неограниченную запись на диск.
+    """
+    if user is None or not getattr(user, "is_authenticated", False):
+        return False
+    limit = int(getattr(settings, "TEA_MAX_UPLOAD_REQUESTS_PER_HOUR", 60))
+    key = f"tea-upload-requests:{user.pk}"
+    try:
+        count = int(cache.get(key, 0) or 0)
+        if count >= limit:
+            return False
+        cache.set(key, count + 1, 60 * 60)
+    except Exception:  # noqa: BLE001 — защита не должна отключаться
+        return False
+    return True

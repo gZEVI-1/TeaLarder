@@ -26,7 +26,7 @@ from .forms import TeaUploadForm
 from .models import REGIONS, TEA_TYPES, Profile, Tea, TeaImage
 from .serializers import TeaImageSerializer, TeaSerializer
 from .throttles import WriteRateThrottle
-from .uploads import ensure_gallery_capacity, validate_image_upload
+from .uploads import ensure_gallery_capacity, upload_allowed, validate_image_upload
 
 from django.utils import timezone
 from datetime import timedelta
@@ -729,7 +729,13 @@ def upload_view(request):
         # обложку и размер галереи, чтобы не искать номер руками.
         tea = available.filter(pk=initial["tea_id"]).first()
 
-    if request.method == "POST" and form.is_valid():
+    upload_blocked = request.method == "POST" and not upload_allowed(request.user)
+    if upload_blocked:
+        form.add_error(
+            None,
+            "Слишком много загрузок за час. Попробуйте позже.",
+        )
+    elif request.method == "POST" and form.is_valid():
         tea = available.filter(pk=form.cleaned_data["tea_id"]).first()
         if tea is None:
             form.add_error(

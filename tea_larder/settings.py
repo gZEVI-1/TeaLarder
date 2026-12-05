@@ -284,6 +284,9 @@ TEA_MAX_IMAGE_PIXELS = int(
     os.getenv("TEA_MAX_IMAGE_PIXELS", str(40_000_000))
 )
 TEA_MAX_GALLERY_IMAGES = int(os.getenv("TEA_MAX_GALLERY_IMAGES", "30"))
+TEA_MAX_UPLOAD_REQUESTS_PER_HOUR = int(
+    os.getenv("TEA_MAX_UPLOAD_REQUESTS_PER_HOUR", "60")
+)
 DATA_UPLOAD_MAX_NUMBER_FILES = int(
     os.getenv("DATA_UPLOAD_MAX_NUMBER_FILES", "40")
 )
@@ -308,6 +311,7 @@ CORS_ALLOW_ALL_ORIGINS = os.getenv("CORS_ALLOW_ALL_ORIGINS", "False") == "True"
 CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS")
 
 # За nginx запрос приходит по http, но снаружи был https — сообщаем Django.
+SECURE_PROXY_SSL_HEADER = None
 if os.getenv("USE_X_FORWARDED_PROTO", "False") == "True":
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
