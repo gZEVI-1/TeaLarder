@@ -109,6 +109,8 @@ REST_FRAMEWORK = {
         'rest_framework.throttling.UserRateThrottle',
     ],
     'DEFAULT_THROTTLE_RATES': {
+        # В multi-worker продакшене (gunicorn) настройте общий кеш
+        # (Redis/Memcached): при LocMem счётчики у каждого процесса свои.
         'anon': os.getenv('THROTTLE_ANON', '6000/min'),
         'user': os.getenv('THROTTLE_USER', '20000/min'),
         'login': os.getenv('THROTTLE_LOGIN', '30/min'),
