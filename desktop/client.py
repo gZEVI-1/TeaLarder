@@ -31,6 +31,7 @@ from PIL import Image
 from tkinter import messagebox, simpledialog
 
 from shared.brand import BRAND_NAME, apply_window_icon, logo_image
+from shared.private_files import ensure_private_dir, write_private_text
 from shared.tls import verify as tls_verify
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
@@ -94,12 +95,11 @@ def load_config() -> dict:
 
 
 def save_config(config: dict) -> None:
-    try:
-        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-        with CONFIG_PATH.open("w", encoding="utf-8") as handle:
-            json.dump(config, handle, ensure_ascii=False, indent=2)
-    except OSError:
-        pass
+    ensure_private_dir(CONFIG_DIR)
+    write_private_text(
+        CONFIG_PATH,
+        json.dumps(config, ensure_ascii=False, indent=2),
+    )
 
 
 def base_url_for(config: dict) -> str:

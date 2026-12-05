@@ -25,6 +25,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from shared.private_files import write_private_text
+
 _CACHE: str | bool | None = None
 
 
@@ -78,9 +80,7 @@ def _combined_bundle(parts: list[Path]) -> str | None:
     if not payload:
         return None
     target = Path(tempfile.gettempdir()) / "tealarder-ca-bundle.pem"
-    try:
-        target.write_text(payload + "\n", encoding="utf-8")
-    except OSError:
+    if not write_private_text(target, payload + "\n"):
         return None
     return str(target)
 
