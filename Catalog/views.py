@@ -2,7 +2,7 @@ from urllib.parse import urlencode
 
 from django import forms
 from django.conf import settings
-from django.contrib.admin.views.decorators import staff_member_required
+from django.contrib.auth.decorators import login_required
 from django.db.models import Count, F, Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
@@ -527,6 +527,15 @@ def _visible_teas(user):
     return queryset.filter(Q(owner=user) | Q(owner__isnull=True))
 
 
+def _is_catalog_owner(user, public_profile=None):
+    """Смотрит ли пользователь свой каталог: только ему показываем загрузку фото."""
+    if not user.is_authenticated:
+        return False
+    if public_profile is None:
+        return True
+    return user == public_profile.user
+
+
 def _catalog_context(
     request,
     base_queryset,
@@ -547,6 +556,7 @@ def _catalog_context(
         "catalog_url": catalog_url,
         "detail_url_name": detail_url_name,
         "public_profile": public_profile,
+        "is_catalog_owner": _is_catalog_owner(request.user, public_profile),
     }
     context.update(_sort_context(sorts, filters))
     context.update(
@@ -645,15 +655,13 @@ def types_view(request):
         base = Tea.objects.filter(owner=request.user)
     else:
         base = Tea.objects.all()
-    return render(
-        request,
-        "catalog/types.html",
-        _types_context(
-            base,
-            home_url=reverse("index"),
-            catalog_url=reverse("types"),
-        ),
+    context = _types_context(
+        base,
+        home_url=reverse("index"),
+        catalog_url=reverse("types"),
     )
+    context["is_catalog_owner"] = _is_catalog_owner(request.user)
+    return render(request, "catalog/types.html", context)
 
 
 def _public_profile_or_404(request, public_id):
@@ -691,16 +699,30 @@ def public_types_view(request, public_id):
         public_profile=profile,
     )
     context["hide_type_stats"] = True
+    context["is_catalog_owner"] = _is_catalog_owner(request.user, profile)
     return render(request, "catalog/types.html", context)
 
 
-@staff_member_required
+@login_required
 def upload_view(request):
-    """Служебная страница: обложка и галерея сорта, без ссылки в меню."""
-    form = TeaUploadForm(request.POST or None, request.FILES or None)
+    """Загрузка обложки и галереи сорта: доступна владельцу каталога."""
+    initial = {}
+    preset_tea = (request.GET.get("tea") or "").strip()
+    if preset_tea.isdigit():
+        initial["tea_id"] = int(preset_tea)
+    form = TeaUploadForm(
+        request.POST or None,
+        request.FILES or None,
+        initial=initial,
+    )
     tea = None
     result = None
     available = _visible_teas(request.user)
+
+    if request.method != "POST" and initial:
+        # Из карточки сорта приходит готовый ID: сразу показываем текущую
+        # обложку и размер галереи, чтобы не искать номер руками.
+        tea = available.filter(pk=initial["tea_id"]).first()
 
     if request.method == "POST" and form.is_valid():
         tea = available.filter(pk=form.cleaned_data["tea_id"]).first()
@@ -764,6 +786,7 @@ def detail_view(request, pk):
             "tea": tea,
             "home_url": reverse("index"),
             "catalog_url": reverse("types"),
+            "is_catalog_owner": _is_catalog_owner(request.user),
         },
     )
 
@@ -779,5 +802,6 @@ def public_detail_view(request, public_id, pk):
             "home_url": f"/u/{public_id}/",
             "catalog_url": f"/u/{public_id}/catalog/",
             "public_profile": profile,
+            "is_catalog_owner": _is_catalog_owner(request.user, profile),
         },
     )

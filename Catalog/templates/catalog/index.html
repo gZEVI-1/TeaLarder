@@ -6,10 +6,13 @@
 {% block content %}
 <div id="catalog-view">
 <header class="catalog-head d-flex flex-wrap justify-content-between align-items-end gap-3">
-  <div>
-    <h1 class="catalog-title">
-      <svg class="icon"><use href="#i-cup"/></svg>Каталог чая
-    </h1>
+  <div class="catalog-head-main">
+    <div class="catalog-head-row">
+      <h1 class="catalog-title">
+        <svg class="icon"><use href="#i-cup"/></svg>Каталог чая
+      </h1>
+      {% include "catalog/_upload_button.html" with upload_extra="d-lg-none" %}
+    </div>
     <p class="catalog-sub">
       <svg class="icon icon-sm"><use href="#i-leaf"/></svg>
       <span>{{ total }} {{ total|plural:"сорт,сорта,сортов" }}</span>
@@ -28,116 +31,120 @@
 </header>
 
 <div class="catalog-layout">
-  <details class="sort-panel" open aria-label="Фильтры и сортировка каталога">
-    <summary class="sort-panel-head">
-      <svg class="icon icon-panel"><use href="#i-filter"/></svg>
-      <span>Фильтры и сортировка</span>
-      {% if panel_active_count %}<span class="panel-badge">{{ panel_active_count }}</span>{% endif %}
-      <svg class="icon panel-chevron"><use href="#i-down"/></svg>
-    </summary>
+  <div class="catalog-sidebar">
+    <details class="sort-panel" open aria-label="Фильтры и сортировка каталога">
+      <summary class="sort-panel-head">
+        <svg class="icon icon-panel"><use href="#i-filter"/></svg>
+        <span>Фильтры и сортировка</span>
+        {% if panel_active_count %}<span class="panel-badge">{{ panel_active_count }}</span>{% endif %}
+        <svg class="icon panel-chevron"><use href="#i-down"/></svg>
+      </summary>
 
-    <div class="sort-panel-body">
-      <section class="filter-block">
-        <div class="panel-block-head">
-          <svg class="icon"><use href="#i-filter"/></svg>
-          <span>Фильтры</span>
-          {% if filters_active %}
-            <a class="panel-reset" href="{{ filters_reset_url }}">сбросить</a>
-          {% endif %}
-        </div>
-
-        <a class="filter-switch{% if filters.available %} is-on{% endif %}"
-           href="{{ available_toggle_url }}"
-           role="switch"
-           aria-checked="{{ filters.available|yesno:'true,false' }}">
-          <span class="switch-track"><span class="switch-thumb"></span></span>
-          <span class="switch-text">В наличии</span>
-        </a>
-
-        <form class="filter-form" method="get" action="">
-          <input type="hidden" name="sort" value="{{ sort_param }}">
-          <input type="hidden" name="dir" value="{{ dir_param }}">
-          {% if filters.available %}<input type="hidden" name="available" value="1">{% endif %}
-
-          <div class="filter-selects">
-            <label class="filter-field">Тип
-              <select name="type">
-                <option value="">Все типы</option>
-                {% for option in filter_options.types %}
-                  <option value="{{ option.key }}"{% if filters.type == option.key %} selected{% endif %}>{{ option.label }} ({{ option.count }})</option>
-                {% endfor %}
-              </select>
-            </label>
-
-            <label class="filter-field">Регион
-              <select name="region">
-                <option value="">Все регионы</option>
-                {% for option in filter_options.regions %}
-                  <option value="{{ option.code }}"{% if filters.region == option.code %} selected{% endif %}>{{ option.label }}</option>
-                {% endfor %}
-              </select>
-            </label>
-
-            <label class="filter-field">Год
-              <select name="year">
-                <option value="">Все годы</option>
-                {% for year in filter_options.years %}
-                  <option value="{{ year }}"{% if filters.year == year %} selected{% endif %}>{{ year }}</option>
-                {% endfor %}
-              </select>
-            </label>
+      <div class="sort-panel-body">
+        <section class="filter-block">
+          <div class="panel-block-head">
+            <svg class="icon"><use href="#i-filter"/></svg>
+            <span>Фильтры</span>
+            {% if filters_active %}
+              <a class="panel-reset" href="{{ filters_reset_url }}">сбросить</a>
+            {% endif %}
           </div>
 
-          <noscript><button class="filter-submit" type="submit">Показать</button></noscript>
-        </form>
-      </section>
+          <a class="filter-switch{% if filters.available %} is-on{% endif %}"
+             href="{{ available_toggle_url }}"
+             role="switch"
+             aria-checked="{{ filters.available|yesno:'true,false' }}">
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+            <span class="switch-text">В наличии</span>
+          </a>
 
-      <section class="sort-block">
-        <div class="panel-block-head">
-          <svg class="icon"><use href="#i-sort"/></svg>
-          <span>Сортировка</span>
-          {% if not sort_default %}
-            <a class="panel-reset" href="{{ sort_reset_url }}">сбросить</a>
-          {% endif %}
-        </div>
+          <form class="filter-form" method="get" action="">
+            <input type="hidden" name="sort" value="{{ sort_param }}">
+            <input type="hidden" name="dir" value="{{ dir_param }}">
+            {% if filters.available %}<input type="hidden" name="available" value="1">{% endif %}
 
-        <div class="sort-criteria">
-          {% for item in sort_criteria %}
-            <div class="sort-criterion">
-              <span class="sort-priority">{{ item.priority }}</span>
-              <a class="sort-toggle" href="{{ item.toggle_url }}"
-                 title="Перевернуть направление">
-                <svg class="icon"><use href="#i-{{ item.icon }}"/></svg>
-                <span>{{ item.label }}</span>
-                <span class="sort-arrow">{{ item.arrow }}</span>
-              </a>
-              <a class="sort-remove" href="{{ item.remove_url }}"
-                 aria-label="Убрать критерий «{{ item.label }}»"
-                 title="Убрать">×</a>
+            <div class="filter-selects">
+              <label class="filter-field">Тип
+                <select name="type">
+                  <option value="">Все типы</option>
+                  {% for option in filter_options.types %}
+                    <option value="{{ option.key }}"{% if filters.type == option.key %} selected{% endif %}>{{ option.label }} ({{ option.count }})</option>
+                  {% endfor %}
+                </select>
+              </label>
+
+              <label class="filter-field">Регион
+                <select name="region">
+                  <option value="">Все регионы</option>
+                  {% for option in filter_options.regions %}
+                    <option value="{{ option.code }}"{% if filters.region == option.code %} selected{% endif %}>{{ option.label }}</option>
+                  {% endfor %}
+                </select>
+              </label>
+
+              <label class="filter-field">Год
+                <select name="year">
+                  <option value="">Все годы</option>
+                  {% for year in filter_options.years %}
+                    <option value="{{ year }}"{% if filters.year == year %} selected{% endif %}>{{ year }}</option>
+                  {% endfor %}
+                </select>
+              </label>
             </div>
-          {% endfor %}
-        </div>
 
-        {% if sort_fields %}
-          <div class="sort-add">
-            <span class="sort-add-label">Добавить критерий</span>
-            {% for field in sort_fields %}
-              <a class="sort-add-chip" href="{{ field.url }}">+ {{ field.label }}</a>
+            <noscript><button class="filter-submit" type="submit">Показать</button></noscript>
+          </form>
+        </section>
+
+        <section class="sort-block">
+          <div class="panel-block-head">
+            <svg class="icon"><use href="#i-sort"/></svg>
+            <span>Сортировка</span>
+            {% if not sort_default %}
+              <a class="panel-reset" href="{{ sort_reset_url }}">сбросить</a>
+            {% endif %}
+          </div>
+
+          <div class="sort-criteria">
+            {% for item in sort_criteria %}
+              <div class="sort-criterion">
+                <span class="sort-priority">{{ item.priority }}</span>
+                <a class="sort-toggle" href="{{ item.toggle_url }}"
+                   title="Перевернуть направление">
+                  <svg class="icon"><use href="#i-{{ item.icon }}"/></svg>
+                  <span>{{ item.label }}</span>
+                  <span class="sort-arrow">{{ item.arrow }}</span>
+                </a>
+                <a class="sort-remove" href="{{ item.remove_url }}"
+                   aria-label="Убрать критерий «{{ item.label }}»"
+                   title="Убрать">×</a>
+              </div>
             {% endfor %}
           </div>
-        {% endif %}
 
-        <p class="sort-hint">
-          Критерии применяются по порядку: 1 — главный. Пустые значения всегда внизу.
-        </p>
+          {% if sort_fields %}
+            <div class="sort-add">
+              <span class="sort-add-label">Добавить критерий</span>
+              {% for field in sort_fields %}
+                <a class="sort-add-chip" href="{{ field.url }}">+ {{ field.label }}</a>
+              {% endfor %}
+            </div>
+          {% endif %}
 
-        <div class="sort-count">
-          <span>Найдено</span>
-          <strong>{{ total }}</strong>
-        </div>
-      </section>
-    </div>
-  </details>
+          <p class="sort-hint">
+            Критерии применяются по порядку: 1 — главный. Пустые значения всегда внизу.
+          </p>
+
+          <div class="sort-count">
+            <span>Найдено</span>
+            <strong>{{ total }}</strong>
+          </div>
+        </section>
+      </div>
+    </details>
+
+    {% include "catalog/_upload_button.html" with upload_extra="d-none d-lg-inline-flex" %}
+  </div>
 
   <section class="catalog-results">
     {% if teas %}
