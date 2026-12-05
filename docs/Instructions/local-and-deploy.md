@@ -125,7 +125,6 @@ curl.exe -s "http://127.0.0.1:8000/api/teas/?page_size=1"
 ```powershell
 cd E:\FOLDER\ChS
 $env:TEA_BASE_URL     = "http://127.0.0.1:8000"
-$env:TEA_VERIFY_SSL   = "False"
 $env:TEA_CA_BUNDLE    = ""
 $env:TEA_API_USER     = "admin"           # локальный суперпользователь
 $env:TEA_API_PASSWORD = "<его пароль>"    # без пары клиент работает только на чтение

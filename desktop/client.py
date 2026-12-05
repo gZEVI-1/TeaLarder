@@ -122,9 +122,10 @@ _LOCAL_PROCESS: subprocess.Popen | None = None
 
 def _local_alive(timeout: float = 1.0) -> bool:
     try:
-        response = requests.get(
-            f"{LOCAL_URL}/api/meta/", timeout=timeout, verify=False
-        )
+        # Локальный сервер слушает http://127.0.0.1, поэтому проверять
+        # сертификат нечего. Для всех внешних запросов (AuthClient) проверка
+        # TLS обязательна; отключать её нельзя ни флагом, ни переменной.
+        response = requests.get(f"{LOCAL_URL}/api/meta/", timeout=timeout)
         return response.status_code == 200
     except requests.RequestException:
         return False
