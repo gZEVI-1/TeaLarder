@@ -46,6 +46,7 @@ from shared.brand import (
 )
 from shared.format import format_mark, format_price
 from shared.tls import verify as tls_verify
+from desktop.widgets import MultiSelectDropdown
 
 # .env читаем до BASE_URL: адрес API и учётные данные берутся из него,
 # а не только из окружения процесса.
@@ -831,18 +832,13 @@ class TeaAdminApp(ctk.CTk):
         self._card_parts: dict[str, dict] = {}
         self._last_visible: set[str] = set()
         self._state_frame: ctk.CTkFrame | None = None
-        # Фильтры: наличие — тумблер, остальное — выпадающие списки.
+        # Фильтры: наличие — тумблер, остальное — списки с множественным
+        # выбором (issue #33): например, «Шу Пуэр» и «Шен Пуэр» сразу.
         self._only_available = False
         self._only_new = False
-        self._type_filter = ""
-        self._region_filter = ""
-        self._year_filter = 0
-        self._type_code_by_label = {
-            label: code for code, label in TEA_TYPE_LABELS.items()
-        }
-        self._region_code_by_label = {
-            label: code for code, label in REGION_LABELS.items()
-        }
+        self._type_filter: set[str] = set()
+        self._region_filter: set[str] = set()
+        self._year_filter: set[int] = set()
         self._busy = False
         self._load_token = 0
         self._last_error: str | None = None
@@ -939,6 +935,9 @@ class TeaAdminApp(ctk.CTk):
                 font=(FONT, 18, "bold"),
             )
         logo.grid(row=0, column=0, rowspan=2, padx=(0, 10))
+        # Клик по логотипу открывает публичный сайт (issue #30).
+        logo.configure(cursor="hand2")
+        logo.bind("<Button-1>", lambda _event: self._open_site())
 
         ctk.CTkLabel(
             brand,
@@ -991,20 +990,6 @@ class TeaAdminApp(ctk.CTk):
         )
         self.check_button.grid(row=0, column=2, padx=(0, 8), pady=14)
 
-        self.account_button = ctk.CTkButton(
-            header,
-            text=self._account_label(),
-            command=self._open_account_menu,
-            width=120,
-            height=36,
-            corner_radius=18,
-            fg_color=COLOR_CHIP,
-            hover_color=COLOR_CHIP_HOVER,
-            text_color=COLOR_TEXT,
-            font=(FONT, 11, "bold"),
-        )
-        self.account_button.grid(row=0, column=3, padx=(0, 8), pady=14)
-
         self.nav_button = ctk.CTkButton(
             header,
             text="Таблица",
@@ -1017,7 +1002,38 @@ class TeaAdminApp(ctk.CTk):
             text_color=COLOR_TEXT,
             font=(FONT, 11, "bold"),
         )
-        self.nav_button.grid(row=0, column=4, padx=(0, 20), pady=14)
+        self.nav_button.grid(row=0, column=3, padx=(0, 8), pady=14)
+
+        # Шестерёнка — между переключением вида и аккаунтом (issue #34).
+        self.settings_button = ctk.CTkButton(
+            header,
+            text="",
+            image=ctk_icon("gear", 18, COLOR_TEXT),
+            command=self._open_settings_menu,
+            width=38,
+            height=38,
+            corner_radius=19,
+            fg_color=COLOR_CHIP,
+            hover_color=COLOR_CHIP_HOVER,
+            text_color=COLOR_TEXT,
+        )
+        self.settings_button.grid(row=0, column=4, padx=(0, 8), pady=14)
+
+        # Аватар аккаунта — крайняя правая кнопка (issue #34).
+        self.account_button = ctk.CTkButton(
+            header,
+            text=self._account_label(),
+            command=self._open_account_menu,
+            width=38,
+            height=38,
+            corner_radius=19,
+            fg_color=COLOR_CHIP,
+            hover_color=COLOR_CHIP_HOVER,
+            text_color=COLOR_TEXT,
+            font=(FONT, 13, "bold"),
+        )
+        self.account_button.grid(row=0, column=5, padx=(0, 20), pady=14)
+        self._refresh_account_button()
 
         toolbar = ctk.CTkFrame(self, fg_color="transparent")
         toolbar.grid(
@@ -1246,27 +1262,14 @@ class TeaAdminApp(ctk.CTk):
         initial: str,
         width: int,
         command,
-    ) -> ctk.CTkComboBox:
-        combo = ctk.CTkComboBox(
+    ) -> MultiSelectDropdown:
+        combo = MultiSelectDropdown(
             parent,
-            values=[initial],
-            state="readonly",
+            placeholder=initial,
             width=width,
-            height=30,
-            corner_radius=8,
-            border_width=1,
-            border_color=COLOR_BORDER,
-            fg_color=COLOR_BG,
-            text_color=COLOR_TEXT,
-            font=(FONT, 11),
-            dropdown_fg_color=COLOR_SURFACE,
-            dropdown_text_color=COLOR_TEXT,
-            dropdown_hover_color=COLOR_CHIP,
-            dropdown_font=(FONT, 11),
             command=command,
         )
         combo.grid(row=0, column=column, padx=(0, 6))
-        combo.set(initial)
         return combo
 
     def _rebuild_sort_criteria(self) -> None:
@@ -1780,30 +1783,41 @@ class TeaAdminApp(ctk.CTk):
         self._rebuild_filter_options()
         self._render_cards(reset=True)
 
-    def _on_type_filter(self, display: str) -> None:
-        self._type_filter = self._type_code_by_label.get(display, "")
+    def _on_type_filter(self, values: tuple[str, ...]) -> None:
+        selected = {str(value) for value in values}
+        if selected == self._type_filter:
+            return
+        self._type_filter = selected
         self._rebuild_filter_options()
         self._render_cards(reset=True)
 
-    def _on_region_filter(self, display: str) -> None:
-        self._region_filter = self._region_code_by_label.get(display, "")
+    def _on_region_filter(self, values: tuple[str, ...]) -> None:
+        selected = {str(value) for value in values}
+        if selected == self._region_filter:
+            return
+        self._region_filter = selected
         self._rebuild_filter_options()
         self._render_cards(reset=True)
 
-    def _on_year_filter(self, display: str) -> None:
-        try:
-            self._year_filter = int(display)
-        except (TypeError, ValueError):
-            self._year_filter = 0
+    def _on_year_filter(self, values: tuple[str, ...]) -> None:
+        selected: set[int] = set()
+        for value in values:
+            try:
+                selected.add(int(value))
+            except (TypeError, ValueError):
+                continue
+        if selected == self._year_filter:
+            return
+        self._year_filter = selected
         self._rebuild_filter_options()
         self._render_cards(reset=True)
 
     def _reset_filters(self) -> None:
         self._only_available = False
         self._only_new = False
-        self._type_filter = ""
-        self._region_filter = ""
-        self._year_filter = 0
+        self._type_filter = set()
+        self._region_filter = set()
+        self._year_filter = set()
         self.available_var.set(False)
         self.new_var.set(False)
         self._rebuild_filter_options()
@@ -1822,19 +1836,19 @@ class TeaAdminApp(ctk.CTk):
         if (
             skip != "type"
             and self._type_filter
-            and tea.get("tea_type") != self._type_filter
+            and tea.get("tea_type") not in self._type_filter
         ):
             return False
         if (
             skip != "region"
             and self._region_filter
-            and tea.get("place_of_harvest") != self._region_filter
+            and tea.get("place_of_harvest") not in self._region_filter
         ):
             return False
         if (
             skip != "year"
             and self._year_filter
-            and tea.get("year_of_harvest") != self._year_filter
+            and tea.get("year_of_harvest") not in self._year_filter
         ):
             return False
         return True
@@ -1843,11 +1857,11 @@ class TeaAdminApp(ctk.CTk):
         """Строит списки без повторов и без значений, дающих пустой результат.
 
         Для каждого списка учитываются все фильтры, кроме его собственного.
-        Текущий выбор остаётся в списке, даже если он дал ноль позиций, —
-        иначе комбобокс показывал бы пустое значение.
+        Выбранные значения остаются в списке, даже если они дали ноль
+        позиций, — иначе фильтр нельзя было бы снять.
         """
         type_counts: dict[str, int] = {}
-        region_by_label: dict[str, str] = {}
+        region_codes: set[str] = set()
         years: set[int] = set()
 
         for key, tea in self._by_id.items():
@@ -1858,57 +1872,41 @@ class TeaAdminApp(ctk.CTk):
             if self._matches_filters(key, tea, "region"):
                 code = tea.get("place_of_harvest")
                 if code:
-                    region_by_label[REGION_LABELS.get(code, code)] = code
+                    region_codes.add(code)
             if self._matches_filters(key, tea, "year"):
                 year = tea.get("year_of_harvest")
                 if isinstance(year, int):
                     years.add(year)
 
-        type_labels = [
-            label
+        type_options = [
+            (code, f"{label} ({type_counts[code]})")
             for code, label in TEA_TYPE_LABELS.items()
             if type_counts.get(code)
         ]
-        if self._type_filter:
-            selected_label = TEA_TYPE_LABELS.get(self._type_filter, "")
-            if selected_label and selected_label not in type_labels:
-                type_labels.append(selected_label)
-        self._type_combo.configure(values=["Все типы"] + type_labels)
-        self._type_combo.set(
-            TEA_TYPE_LABELS.get(self._type_filter, "Все типы")
-            if self._type_filter
-            else "Все типы"
-        )
+        known_types = {code for code, _label in type_options}
+        for code in sorted(self._type_filter):
+            if code not in known_types:
+                type_options.append((code, TEA_TYPE_LABELS.get(code, code)))
+        self._type_combo.set_options(type_options)
+        self._type_combo.set_selected(self._type_filter)
 
-        region_items = sorted(
-            region_by_label.items(), key=lambda item: item[0].casefold()
-        )
-        region_labels = [label for label, _code in region_items]
-        if self._region_filter:
-            selected_region = REGION_LABELS.get(
-                self._region_filter, self._region_filter
+        region_options = [
+            (code, REGION_LABELS.get(code, code))
+            for code in sorted(
+                region_codes | self._region_filter,
+                key=lambda value: REGION_LABELS.get(value, value).casefold(),
             )
-            if selected_region not in region_labels:
-                region_labels.append(selected_region)
-                region_labels.sort(key=str.casefold)
-        self._region_combo.configure(
-            values=["Все регионы"] + region_labels
-        )
-        self._region_combo.set(
-            REGION_LABELS.get(self._region_filter, "Все регионы")
-            if self._region_filter
-            else "Все регионы"
-        )
+        ]
+        self._region_combo.set_options(region_options)
+        self._region_combo.set_selected(self._region_filter)
 
-        year_values = sorted(years, reverse=True)
-        if self._year_filter and self._year_filter not in year_values:
-            year_values.append(self._year_filter)
-            year_values.sort(reverse=True)
-        self._year_combo.configure(
-            values=["Все годы"] + [str(year) for year in year_values]
-        )
-        self._year_combo.set(
-            str(self._year_filter) if self._year_filter else "Все годы"
+        year_options = [
+            (str(year), str(year))
+            for year in sorted(years | self._year_filter, reverse=True)
+        ]
+        self._year_combo.set_options(year_options)
+        self._year_combo.set_selected(
+            {str(year) for year in self._year_filter}
         )
 
     # ------------------------------------------------------------- сортировка
@@ -2063,17 +2061,17 @@ class TeaAdminApp(ctk.CTk):
                 continue
             if (
                 self._type_filter
-                and tea.get("tea_type") != self._type_filter
+                and tea.get("tea_type") not in self._type_filter
             ):
                 continue
             if (
                 self._region_filter
-                and tea.get("place_of_harvest") != self._region_filter
+                and tea.get("place_of_harvest") not in self._region_filter
             ):
                 continue
             if (
                 self._year_filter
-                and tea.get("year_of_harvest") != self._year_filter
+                and tea.get("year_of_harvest") not in self._year_filter
             ):
                 continue
             if query and query not in self._haystack.get(key, ""):
@@ -3521,7 +3519,30 @@ class TeaAdminApp(ctk.CTk):
             pass
 
     def _account_label(self) -> str:
-        return "Настройки"
+        from desktop.client import MODE_LOCAL, account_avatar_text
+
+        mode = self.client_config.get("mode") or MODE_LOCAL
+        return account_avatar_text(self.account, local=mode == MODE_LOCAL)
+
+    def _refresh_account_button(self) -> None:
+        button = getattr(self, "account_button", None)
+        if button is None:
+            return
+        try:
+            button.configure(text=self._account_label())
+        except tk.TclError:
+            pass
+
+    def _open_settings_menu(self) -> None:
+        from desktop.client import show_settings_menu
+
+        show_settings_menu(self, self.settings_button, self.client_config)
+
+    def _open_site(self) -> None:
+        """Логотип ведёт на публичный сайт (issue #30)."""
+        from desktop.client import CLOUD_URL
+
+        webbrowser.open(CLOUD_URL)
 
     def _open_account_menu(self) -> None:
         from desktop.client import show_account_menu
