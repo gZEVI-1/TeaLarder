@@ -553,6 +553,8 @@ class EmailTwoFactorView(APIView):
 
 class GoogleStartView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "login"
 
     def get(self, request):
         if not (
@@ -587,6 +589,8 @@ class GoogleStartView(APIView):
 
 class GoogleCallbackView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "login"
 
     def get(self, request):
         if not (
@@ -669,6 +673,8 @@ class GoogleDesktopExchangeView(APIView):
     """
 
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "login"
 
     def post(self, request):
         if not (settings.GOOGLE_CLIENT_ID and settings.GOOGLE_CLIENT_SECRET):
