@@ -10,7 +10,7 @@ import stat
 import tempfile
 from pathlib import Path
 from unittest import skipIf
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.conf import settings
 from django.core.cache import cache
@@ -258,6 +258,34 @@ class LocalAuthStorageTests(TestCase):
                     stat.S_IMODE(path.stat().st_mode),
                     0o600,
                 )
+
+
+class LocalCredentialsValidationTests(TestCase):
+    def test_missing_env_credentials_return_none(self):
+        from desktop.client import local_credentials
+
+        with patch.dict(
+            os.environ, {"TEA_API_USER": "", "TEA_API_PASSWORD": ""}
+        ):
+            self.assertIsNone(local_credentials())
+
+    def test_rejected_basic_auth_is_reported(self):
+        from desktop.client import OnlineToLocalWindow
+
+        response = Mock(status_code=401)
+        with patch("desktop.client.requests.get", return_value=response):
+            error = OnlineToLocalWindow._check_local_auth(("local", "bad"))
+        self.assertIsNotNone(error)
+        self.assertIn("отклонил", error)
+
+    def test_accepted_basic_auth_passes(self):
+        from desktop.client import OnlineToLocalWindow
+
+        response = Mock(status_code=200)
+        with patch("desktop.client.requests.get", return_value=response):
+            self.assertIsNone(
+                OnlineToLocalWindow._check_local_auth(("local", "ok"))
+            )
 
 
 class SecuritySettingsTests(TestCase):
