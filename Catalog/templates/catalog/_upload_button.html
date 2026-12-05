@@ -1,0 +1,5 @@
+{% if is_catalog_owner %}
+<a class="upload-btn {{ upload_extra }}" href="{% url 'upload' %}">
+  <svg class="icon"><use href="#i-plus"/></svg>Загрузить фото
+</a>
+{% endif %}

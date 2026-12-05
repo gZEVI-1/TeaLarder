@@ -567,6 +567,49 @@
     }
     .filter-summary-reset:hover { color: var(--tea-accent-hover); border-color: var(--tea-accent); }
 
+    /* ------------------------------- кнопка загрузки фото (владельцу) */
+    .upload-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: .35rem;
+      padding: .42rem .7rem;
+      border: 1px solid var(--tea-accent);
+      border-radius: .7rem;
+      background: var(--tea-surface);
+      color: var(--tea-accent-hover);
+      font-size: .8rem;
+      font-weight: 600;
+      line-height: 1.2;
+      text-decoration: none;
+      white-space: nowrap;
+      transition: background .14s ease, color .14s ease, border-color .14s ease;
+    }
+    .upload-btn:hover,
+    .upload-btn:focus-visible {
+      background: var(--tea-accent);
+      border-color: var(--tea-accent);
+      color: #fff;
+    }
+    .catalog-head-main { flex: 1 1 auto; min-width: 0; }
+    .catalog-head-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: .6rem;
+      flex-wrap: wrap;
+    }
+    /* Колонка фильтров: sticky висит на обёртке, чтобы кнопка под панелью
+       ехала вместе с ней. */
+    .catalog-sidebar {
+      position: sticky;
+      top: 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: .75rem;
+      min-width: 0;
+    }
+    .catalog-sidebar .sort-panel { position: static; }
+
     /* ------------------------------------------------------------ деталь */
     .detail-photo {
       background: #e9e2d1;
@@ -838,6 +881,7 @@
     @media (max-width: 991.98px) {
       .catalog-layout { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
       .sort-panel { position: static; }
+      .catalog-sidebar { position: static; }
       .sort-panel-body { gap: .9rem; }
       .filter-selects { grid-template-columns: repeat(3, minmax(0, 1fr)); }
       .filter-field:first-child { grid-column: auto; }
@@ -850,6 +894,7 @@
     /* Телефон: две карточки в ряд, панель фильтров сворачивается. */
     @media (max-width: 575.98px) {
       .catalog-head { margin-bottom: .85rem; }
+      .upload-btn { padding: .3rem .55rem; font-size: .75rem; gap: .3rem; }
       .catalog-title { font-size: 1.3rem; gap: .4rem; margin-bottom: .2rem; }
       .catalog-title .icon { width: 1.15rem; height: 1.15rem; }
       .catalog-sub { font-size: .79rem; gap: .3rem; }
@@ -910,6 +955,8 @@
       /* Шапка и подвал. */
       .navbar-tea { padding-block: .45rem; }
       .navbar-tea .navbar-brand { font-size: .98rem; gap: .45rem; }
+      /* Телефон: в шапке остаётся только логотип — на название нет места. */
+      .navbar-tea .brand-name { display: none; }
       .brand-logo { width: 34px; height: 34px; border-radius: 10px; }
       .brand-sub { font-size: .6rem; }
       .navbar-tea .nav-link { padding: .3rem .55rem; font-size: .8rem; }
@@ -956,10 +1003,10 @@
 
   <nav class="navbar navbar-expand navbar-tea sticky-top shadow-sm">
     <div class="container">
-      <a class="navbar-brand" href="{{ home_url|default:'/' }}">
+      <a class="navbar-brand" href="{{ home_url|default:'/' }}" aria-label="Чайная кладовая">
         <img class="brand-logo" src="{% static 'catalog/brand/logo.png' %}"
              width="38" height="38" alt="" aria-hidden="true">
-        <span>
+        <span class="brand-name">
           Чайная кладовая
           <span class="brand-sub">каталог чаев</span>
         </span>
@@ -1009,7 +1056,12 @@
       <span>
         Собираем сорта, регионы и оценки в одном месте ·
         <a href="https://github.com/gZEVI-1/TeaLarder" target="_blank" rel="noopener">GitHub</a> ·
-        <a href="https://boosty.to/gzevi" target="_blank" rel="noopener">Boosty</a>
+        <a href="https://boosty.to/gzevi" target="_blank" rel="noopener">Boosty</a> ·
+        {% if user.is_authenticated %}
+          <a href="{% url 'upload' %}">Загрузка фото</a>
+        {% else %}
+          <a href="{% url 'login' %}?next={% url 'upload' %}">Загрузка фото</a>
+        {% endif %}
       </span>
     </div>
   </footer>

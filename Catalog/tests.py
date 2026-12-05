@@ -685,14 +685,16 @@ class UploadPageTests(TestCase):
             is_staff=True,
         )
 
-    def test_page_is_not_linked_from_catalog(self):
+    def test_anonymous_gets_login_link_instead_of_upload(self):
         response = self.client.get(reverse("index"))
-        self.assertNotContains(response, reverse("upload"))
+        self.assertNotContains(response, 'href="/upload/"')
+        self.assertContains(response, "/accounts/login/?next=/upload/")
 
-    def test_anonymous_is_redirected_to_admin_login(self):
+    def test_anonymous_is_redirected_to_site_login(self):
         response = self.client.get(reverse("upload"))
         self.assertEqual(response.status_code, 302)
-        self.assertIn("/admin/login/", response.url)
+        self.assertIn("/accounts/login/", response.url)
+        self.assertIn("next=/upload/", response.url)
 
     def test_staff_opens_upload_page(self):
         self.client.force_login(self.staff)
@@ -700,6 +702,42 @@ class UploadPageTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "catalog/upload.html")
         self.assertContains(response, "Загрузка изображений")
+
+    def test_catalog_owner_opens_upload_page_with_preset_tea(self):
+        owner = get_user_model().objects.create_user(
+            username="owner",
+            password="secret",
+        )
+        self.tea.owner = owner
+        self.tea.save(update_fields=["owner"])
+        self.client.force_login(owner)
+        response = self.client.get(f"{reverse('upload')}?tea={self.tea.pk}")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["form"].initial["tea_id"], self.tea.pk)
+        self.assertEqual(response.context["tea"], self.tea)
+        self.assertContains(response, self.tea.name)
+
+    @override_settings(DEPLOYMENT_MODE="cloud")
+    def test_other_user_cannot_upload_to_foreign_tea(self):
+        owner = get_user_model().objects.create_user(
+            username="owner2",
+            password="secret",
+        )
+        self.tea.owner = owner
+        self.tea.save(update_fields=["owner"])
+        stranger = get_user_model().objects.create_user(
+            username="stranger",
+            password="secret",
+        )
+        self.client.force_login(stranger)
+        response = self.client.post(
+            reverse("upload"),
+            {"tea_id": self.tea.pk, "photo": png_upload("x.png")},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "не найден")
+        self.tea.refresh_from_db()
+        self.assertFalse(self.tea.photo)
 
     def test_upload_cover_and_multiple_gallery_images(self):
         self.client.force_login(self.staff)

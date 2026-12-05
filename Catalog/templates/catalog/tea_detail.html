@@ -49,6 +49,14 @@
         {% endfor %}
       </div>
     {% endif %}
+
+    {% if is_catalog_owner %}
+      <div class="mt-3">
+        <a class="upload-btn" href="{% url 'upload' %}?tea={{ tea.pk }}">
+          <svg class="icon"><use href="#i-plus"/></svg>Загрузить фото
+        </a>
+      </div>
+    {% endif %}
   </div>
 
   <div class="col-md-7 col-lg-8">
