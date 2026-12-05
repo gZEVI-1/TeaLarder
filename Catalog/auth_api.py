@@ -52,6 +52,7 @@ from .auth import (
 from .models import ApiToken, EmailCode, Tea, TeaImage
 from .net import client_ip, is_direct_loopback
 from .qr import qr_data_uri
+from .redirects import safe_next_url
 from .serializers import TeaImportSerializer
 from .uploads import ensure_gallery_capacity, validate_image_upload
 from tea_larder.version import __version__
@@ -563,7 +564,9 @@ class GoogleStartView(APIView):
             )
         state = sign_payload(
             {
-                "next": request.GET.get("next") or "/",
+                # next проверяем до подписи, чтобы в state не попал внешний
+                # URL; на callback проверяем ещё раз (старые/подменённые state).
+                "next": safe_next_url(request, request.GET.get("next"), default=""),
                 "format": request.GET.get("format") or "",
             }
         )
@@ -650,8 +653,8 @@ class GoogleCallbackView(APIView):
             return Response(
                 {"token": issue_token(user), "user": user_payload(user)}
             )
-        destination = state.get("next") or "/"
-        if destination in ("", "/"):
+        destination = safe_next_url(request, state.get("next"), default="")
+        if not destination or destination == "/":
             destination = reverse(
                 "public_index", args=[profile.public_id]
             )

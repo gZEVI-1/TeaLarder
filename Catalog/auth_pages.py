@@ -13,7 +13,6 @@ from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from .auth import (
@@ -49,17 +48,14 @@ from .auth_forms import (
 from .models import Profile
 from .net import client_ip
 from .qr import qr_data_uri
+from .redirects import safe_next_url
 
 User = get_user_model()
 
 
 def _safe_next(request, default: str = "/") -> str:
     candidate = request.POST.get("next") or request.GET.get("next") or ""
-    if candidate and url_has_allowed_host_and_scheme(
-        candidate, allowed_hosts={request.get_host()}, require_https=request.is_secure()
-    ):
-        return candidate
-    return default
+    return safe_next_url(request, candidate, default=default)
 
 
 def _profile_page_url() -> str:
