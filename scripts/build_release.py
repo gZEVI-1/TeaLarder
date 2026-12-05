@@ -1,4 +1,4 @@
-"""Сборка релиза 1.0.0 в releases/1.0.0.
+"""Сборка релиза в releases/<VERSION>.
 
 Запуск: .venv\\Scripts\\python.exe scripts\\build_release.py
 Артефакты: source, server, desktop + Dockerfile/compose + контрольные суммы.
@@ -198,7 +198,7 @@ python -m venv .venv
 python -m desktop
 ```
 
-## Изменения 1.0.0
+## Изменения {VERSION}
 
 - Этап 7: аккаунты, три режима, Google OAuth, TOTP/2FA, публичная витрина.
 - Issues: кнопки перехода между окнами, подтверждение смены режима,
@@ -206,6 +206,8 @@ python -m desktop
   описания режимов, локальный режим без аккаунта, ссылки GitHub/Boosty,
   перенос онлайн-аккаунта в локальный режим.
 - Этап 8: Docker, server/desktop/source-сборки, VERSION 1.0.0.
+- 1.0.0v2: пакеты `desktop/` и `shared/`, обновлённые импорты и пути,
+  исправленная PyInstaller-сборка (включая `tea_larder` и чтение VERSION).
 """
     (OUT / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8")
     shutil.copy2(ROOT / "Dockerfile", OUT / "Dockerfile")

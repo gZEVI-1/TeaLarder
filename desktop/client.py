@@ -31,6 +31,7 @@ from PIL import Image
 from tkinter import messagebox, simpledialog
 
 from shared.brand import BRAND_NAME, apply_window_icon, logo_image
+from shared.tls import verify as tls_verify
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
@@ -268,14 +269,8 @@ class AuthError(RuntimeError):
 
 
 def _tls_verify():
-    bundle = os.getenv("TEA_CA_BUNDLE", "").strip()
-    if bundle:
-        return bundle
-    if os.getenv("TEA_VERIFY_SSL", "True").strip().lower() in (
-        "0", "false", "no", "off",
-    ):
-        return False
-    return True
+    """Системные CA + свои CA (TEA_CA_BUNDLE, сертификат поставки)."""
+    return tls_verify()
 
 
 class AuthClient:

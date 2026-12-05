@@ -20,7 +20,7 @@
 <p align="center">
   <a href="https://github.com/gZEVI-1/TeaLarder">GitHub</a> ·
   <a href="https://boosty.to/gzevi">Boosty</a> ·
-  версия <b>1.0.0</b>
+  версия <b>1.0.0v2</b>
 </p>
 
 ## О проекте
@@ -56,13 +56,13 @@
 
 Подробности, модель данных и порядок работ — в [docs/new/Accounts.md](docs/new/Accounts.md).
 
-## Релиз 1.0.0 
+## Релиз 1.0.0v2
 
-Собран в [`releases/1.0.0`](releases/1.0.0):
+Собран в [`Releases/1.0.0v2`](Releases/1.0.0v2):
 
-- `TeaLarder-1.0.0.exe` — готовая Windows-программа одним файлом: оба
+- `TeaLarder-1.0.0v2.exe` — готовая Windows-программа одним файлом: оба
   desktop-клиента и встроенный Django-сервер, без установки Python.
-- `TeaLarder-1.0.0-win64.zip` — та же программа portable-папкой
+- `TeaLarder-1.0.0v2-win64.zip` — та же программа portable-папкой
   (`TeaLarder.exe` + `_internal`).
 - `RELEASE_NOTES.md` — описание релиза для GitHub.
 - `SHA256SUMS.txt` — контрольные суммы Windows-сборок.
@@ -79,9 +79,11 @@ python scripts/build_exe.py
 `build_exe.py` собирает onefile и onedir через PyInstaller, прогоняет
 `--selftest` и обновляет контрольные суммы. В собранном виде данные лежат в
 `%LOCALAPPDATA%\TeaLarder`, настройки — в `%APPDATA%\TeaLarder\config.json`.
-В exe включён сертификат demo-сервера (`deploy/tealarder-selfsigned.crt`),
-поэтому режим «Онлайн» работает без `.env`; кнопка «Войти через Google»
-появляется в окне входа онлайн-режима (в локальном режиме аккаунтов нет).
+В exe включён сертификат demo-сервера (`deploy/tealarder-selfsigned.crt`), и
+клиент добавляет его к системным CA. Поэтому режим «Онлайн» работает без
+`.env` и с настоящим сертификатом сервера (ZeroSSL/Let's Encrypt), и со старым
+самоподписанным; кнопка «Войти через Google» появляется в окне входа
+онлайн-режима (в локальном режиме аккаунтов нет).
 
 Локальный режим сам запускает `manage.py runserver`; серверный ставится
 через Docker или `requirements.txt`. Подробности — в
@@ -306,13 +308,14 @@ CORS/CSRF и security-флаги читаются из `.env`. Готовые ф
 TEA_BASE_URL=https://tea-larder.duckdns.org
 TEA_API_USER=api
 TEA_API_PASSWORD=<пароль из .env сервера>
-# пока сертификат самоподписанный — закрепляем его:
-TEA_CA_BUNDLE=deploy/tealarder-selfsigned.crt
 ```
 
 - `TEA_BASE_URL` — адрес сервера (`http://127.0.0.1:8000` для локального);
-- `TEA_CA_BUNDLE` — путь к PEM-сертификату сервера; после установки
-  Let's Encrypt строку можно удалить;
+- проверка TLS идёт по системным CA (certifi) плюс сертификат поставки
+  `deploy/tealarder-selfsigned.crt`, поэтому и публичный, и самоподписанный
+  сертификат сервера проходят;
+- `TEA_CA_BUNDLE` — доп. CA для self-hosted с самоподписанным сертификатом
+  (не заменяет системные, а добавляется к ним);
 - `TEA_VERIFY_SSL=False` — крайний случай (отключает проверку TLS), не рекомендуется.
 
 Запускать клиентов из корня проекта, чтобы относительный путь к сертификату

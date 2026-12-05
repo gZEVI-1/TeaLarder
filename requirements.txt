@@ -1,5 +1,5 @@
 # Серверные зависимости Tea Larder (этап 6).
-# Версии зафиксированы по рабочему окружению (.venv) на 2026-11-28.
+# Версии зафиксированы по рабочему окружению (.venv) на 2026-12-04.
 #
 # Устанавливать на Debian:
 #   python3 -m venv .venv
@@ -9,10 +9,10 @@
 # не нужны: они остаются на рабочих местах. requests нужен серверу для
 # обмена кода Google OAuth (этап 7).
 
-Django==6.1
+Django==6.1.1
 djangorestframework==3.18.0
 django-cors-headers==4.9.0
-Pillow==12.3.0
+Pillow==13.0.0
 python-dotenv==1.2.3
 requests==2.34.2
 qrcode==8.2

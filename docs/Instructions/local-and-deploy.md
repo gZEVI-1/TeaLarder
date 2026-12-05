@@ -60,7 +60,6 @@ DEBUG=True                # локально True: статика и медиа 
 TEA_API_USER=api          # учётка прода, для локальной записи НЕ подходит (см. 1.4)
 TEA_API_PASSWORD=...
 TEA_BASE_URL=https://tea-larder.duckdns.org
-TEA_CA_BUNDLE=deploy/tealarder-selfsigned.crt
 ```
 
 `ALLOWED_HOSTS` локально не задан — действует умолчание
@@ -142,8 +141,9 @@ $env:TEA_API_PASSWORD = "<его пароль>"    # без пары клиен�
 - без логина/пароля (`session.auth is None`) клиенты открываются в режиме
   «только просмотр»: в таблице это статус в футере и погасшие кнопки;
 - успешное подключение видно по футеру таблицы: «Сервер доступен · 101 чай»;
-- `TEA_CA_BUNDLE` нужен только для самоподписанного сертификата прода, по `http://`
-  он не мешает, но лучше очистить.
+- `TEA_CA_BUNDLE` нужен только для self-hosted с самоподписанным сертификатом:
+  клиент добавляет его к системным CA, поэтому публичный сертификат сервера
+  проверяется и без этой строки.
 
 ## 1.5 Ассеты, тесты, скриншоты
 
@@ -198,7 +198,8 @@ $env:TEA_API_PASSWORD = "<его пароль>"    # без пары клиен�
 | Python | `/home/gzevi/tealarder/.venv` (Python 3.13.5) |
 | Приложение | systemd-юнит `tealarder` → gunicorn `127.0.0.1:8000`, 3 воркера |
 | Веб | nginx `:80` на VM; TLS и внешний вход — reverse proxy Synology |
-| Снаружи | <https://tea-larder.duckdns.org/> (самоподписанный сертификат) |
+| Внешний IP | `80.234.105.59` (DDNS `tea-larder.duckdns.org` указывает на него) |
+| Снаружи | <https://tea-larder.duckdns.org/> (сертификат ZeroSSL, до 03.06.2027) |
 | В LAN | <http://192.168.1.215/> |
 | Данные | SQLite `db.sqlite3`, 101 сорт, 5 картинок галереи |
 
@@ -325,16 +326,15 @@ curl -s "http://127.0.0.1/?sort=price&dir=desc" | grep -c "sort-item is-active"
 
 Ожидается: `200`, `200` и `1`.
 
-С ПК (сертификат самоподписанный, поэтому `curl -k`):
+С ПК (сертификат публичного УЦ, `-k` больше не нужен):
 
 ```powershell
-curl.exe -k -s -o NUL -w "%{http_code}`n" https://tea-larder.duckdns.org/
-curl.exe -k -s -o NUL -w "%{http_code}`n" https://tea-larder.duckdns.org/static/catalog/stock/green.jpg
+curl.exe -s -o NUL -w "%{http_code}`n" https://tea-larder.duckdns.org/
+curl.exe -s -o NUL -w "%{http_code}`n" https://tea-larder.duckdns.org/static/catalog/stock/green.jpg
 ```
 
-Открыть глазами <https://tea-larder.duckdns.org/> (браузер предупредит о
-сертификате — «Продолжить»): слева панель «Сортировка», у сортов без фото —
-нарисованные сцены, в футере нет ошибок.
+Открыть глазами <https://tea-larder.duckdns.org/>: слева панель «Сортировка»,
+у сортов без фото — нарисованные сцены, в футере нет ошибок.
 
 ## 2.7 Вариант «одной командой»: rsync
 
@@ -473,7 +473,8 @@ sudo systemctl restart tealarder
 | Старая вёрстка после деплоя | не перезапустили `tealarder` (кэш шаблонов при `DEBUG=False`) |
 | `404` на картинки сортов | забыли `collectstatic` |
 | `ModuleNotFoundError: shared` | скопировали только `desktop/` без `shared/` |
-| Предупреждение сертификата в браузере | сертификат самоподписанный; Let's Encrypt — см. `deploy/synology.md` § 5.2 |
+| Предупреждение сертификата в браузере | проверьте срок сертификата: `curl -sI https://tea-larder.duckdns.org/`; сейчас используется ZeroSSL |
+| Клиент пишет «Сервер недоступен», а сайт открывается | смена IP/сертификата: убедитесь, что DDNS `tea-larder.duckdns.org` указывает на `80.234.105.59`, и обновите сборку клиента (`1.0.0v3` и новее доверяет системным CA) |
 
 ---
 

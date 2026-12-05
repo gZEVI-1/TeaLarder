@@ -45,6 +45,7 @@ from shared.brand import (
     logo_image,
 )
 from shared.format import format_mark, format_price
+from shared.tls import verify as tls_verify
 
 # .env читаем до BASE_URL: адрес API и учётные данные берутся из него,
 # а не только из окружения процесса.
@@ -61,18 +62,12 @@ REQUEST_TIMEOUT = 10.0
 
 
 def _resolve_tls_verify():
-    """TEA_CA_BUNDLE (путь к PEM) > TEA_VERIFY_SSL=False > системные CA."""
-    ca_bundle = os.getenv("TEA_CA_BUNDLE", "").strip()
-    if ca_bundle:
-        return ca_bundle
-    if os.getenv("TEA_VERIFY_SSL", "True").strip().lower() in (
-        "0",
-        "false",
-        "no",
-        "off",
-    ):
-        return False
-    return True
+    """Системные CA + свои CA (TEA_CA_BUNDLE, сертификат поставки).
+
+    См. ``shared.tls``: доверять только самоподписанному сертификату нельзя —
+    после перехода сервера на настоящий сертификат клиент ломался.
+    """
+    return tls_verify()
 
 
 # Один и тот же режим проверки TLS для API, фото и галереи.

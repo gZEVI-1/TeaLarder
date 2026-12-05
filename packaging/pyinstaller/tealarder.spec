@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller-профиль desktop-сборки Tea Larder 1.0.0.
+"""PyInstaller-профиль desktop-сборки Tea Larder.
 
 По умолчанию собирается onedir (быстрый старт, понятная диагностика).
 Один файл включается переменной окружения TEALARDER_ONEFILE=1.

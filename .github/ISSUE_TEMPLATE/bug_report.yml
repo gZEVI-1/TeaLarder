@@ -41,7 +41,7 @@ body:
     id: version
     attributes:
       label: Версия проекта
-      placeholder: 1.0.0
+      placeholder: 1.0.0v2
   - type: input
     id: environment
     attributes:

@@ -1,11 +1,11 @@
-"""Сборка Windows-программы Tea Larder 1.0.0 (PyInstaller).
+"""Сборка Windows-программы Tea Larder (PyInstaller).
 
 Запуск:
     .venv\\Scripts\\python.exe scripts\\build_exe.py
 
-Результат в Releases/1.0.0:
-    TeaLarder-1.0.0.exe          — один файл (portable, self-extracting)
-    TeaLarder-1.0.0-win64.zip    — папка TeaLarder с TeaLarder.exe и _internal
+Версия берётся из VERSION. Результат в Releases/<VERSION>:
+    TeaLarder-<VERSION>.exe          — один файл (portable, self-extracting)
+    TeaLarder-<VERSION>-win64.zip    — папка TeaLarder с TeaLarder.exe и _internal
 
 Перед сборкой нужен PyInstaller. В этом окружении он лежит в .tools/site
 (venv защищён от записи); скрипт сам добавляет каталог в PYTHONPATH.
@@ -17,6 +17,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -96,13 +97,20 @@ def make_icon() -> None:
     log(f"иконка: {ICON.relative_to(ROOT)}")
 
 
+def version_quad(value: str) -> tuple[int, int, int, int]:
+    """Превращает ``1.0.0v2`` в числовое ``(1, 0, 0, 2)`` для Windows."""
+    numbers = [int(part) for part in re.findall(r"\d+", value)][:4]
+    numbers.extend([0] * (4 - len(numbers)))
+    return numbers[0], numbers[1], numbers[2], numbers[3]
+
+
 def make_version_info() -> None:
-    major, minor, patch = (VERSION.split(".") + ["0", "0", "0"])[:3]
+    major, minor, patch, build = version_quad(VERSION)
     content = f"""# UTF-8
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=({major}, {minor}, {patch}, 0),
-    prodvers=({major}, {minor}, {patch}, 0),
+    filevers=({major}, {minor}, {patch}, {build}),
+    prodvers=({major}, {minor}, {patch}, {build}),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,

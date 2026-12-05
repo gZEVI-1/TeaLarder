@@ -1,4 +1,4 @@
-"""Точка входа desktop-сборки Tea Larder 1.0.0.
+"""Точка входа desktop-сборки Tea Larder 1.0.0v2.
 
 Один exe содержит оба клиента и встроенный Django-сервер:
 
@@ -36,7 +36,7 @@ def _version() -> str:
         with open(os.path.join(root, "VERSION"), encoding="utf-8") as handle:
             return handle.read().strip()
     except OSError:
-        return "1.0.0"
+        return "1.0.0v2"
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:

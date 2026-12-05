@@ -57,13 +57,13 @@ PY
 
 | Тип | Имя | Значение |
 |---|---|---|
-| `A` | `account.tea-larder.ru` | `178.45.44.17` |
-| `A` | `mail.account.tea-larder.ru` | `178.45.44.17` |
+| `A` | `account.tea-larder.ru` | `80.234.105.59` |
+| `A` | `mail.account.tea-larder.ru` | `80.234.105.59` |
 | `MX` | `account.tea-larder.ru` | `10 mail.account.tea-larder.ru.` |
-| `TXT` | `account.tea-larder.ru` | `v=spf1 ip4:178.45.44.17 -all` |
+| `TXT` | `account.tea-larder.ru` | `v=spf1 ip4:80.234.105.59 -all` |
 | `TXT` | `default._domainkey.account.tea-larder.ru` | `v=DKIM1; k=rsa; p=<публичный ключ>` |
 | `TXT` | `_dmarc.account.tea-larder.ru` | `v=DMARC1; p=quarantine; rua=mailto:dmarc@account.tea-larder.ru` |
-| `PTR` | `178.45.44.17` | `mail.account.tea-larder.ru` (у провайдера/хостера) |
+| `PTR` | `80.234.105.59` | `mail.account.tea-larder.ru` (у провайдера/хостера) |
 
 Без PTR и SPF/DKIM письма будут уходить в спам даже при рабочем SMTP.
 

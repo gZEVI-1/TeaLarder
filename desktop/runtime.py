@@ -137,10 +137,6 @@ def _set_local_credentials(username: str, password: str) -> None:
     os.environ["TEA_API_PASSWORD"] = password
 
 
-def _bundled_ca() -> Path:
-    return bundle_dir() / "deploy" / "tealarder-selfsigned.crt"
-
-
 def prepare_environment() -> Path:
     """Готовит каталог данных и переменные окружения до импорта Django."""
     data = _ensure_dirs()
@@ -152,16 +148,13 @@ def prepare_environment() -> Path:
     os.environ.setdefault("TEA_MEDIA_ROOT", str(data / "media"))
     os.environ.setdefault("TEA_SERVE_MEDIA", "1")
 
-    # В поставку входит самоподписанный сертификат demo-сервера. Без него
-    # облачный режим падал с «Сервер недоступен», а вместе с ним пропадала
-    # кнопка Google (её включает ответ /api/meta/).
-    bundle_ca = _bundled_ca()
+    # Сертификат поставки больше не навязывается как единственный доверенный:
+    # shared.tls добавляет его к системным CA сам, поэтому облачный режим
+    # работает и с настоящим сертификатом сервера (ZeroSSL/Let's Encrypt),
+    # и со старым самоподписанным у self-hosted.
     configured_ca = os.getenv("TEA_CA_BUNDLE", "").strip()
     if configured_ca and not Path(configured_ca).expanduser().exists():
         os.environ.pop("TEA_CA_BUNDLE", None)
-        configured_ca = ""
-    if not configured_ca and bundle_ca.exists():
-        os.environ["TEA_CA_BUNDLE"] = str(bundle_ca)
 
     username, password = _load_or_create_local_auth(data)
     _set_local_credentials(username, password)
