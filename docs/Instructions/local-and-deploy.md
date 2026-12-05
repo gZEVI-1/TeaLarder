@@ -103,9 +103,9 @@ curl.exe -s "http://127.0.0.1:8000/api/teas/?page_size=1"
 
 | Интерфейс | Адрес | Примечание |
 |---|---|---|
-| Витрина | <http://127.0.0.1:8000/> | карточки, стоковые сцены, панель «Сортировка» слева |
-| Сортировка по цене (убыв.) | `/?sort=price&dir=desc` | `sort` = `created_at`, `name`, `tea_type`, `price`, `mark`, `year_of_harvest`, `place_of_harvest`, `availability`; `dir` = `asc` / `desc` |
-| Сортировка по названию | `/?sort=name&dir=asc` | повторный клик по активному полю переворачивает направление |
+| Витрина | <http://127.0.0.1:8000/> | карточки, нарисованные сцены, панель «Сортировка» слева |
+| Сортировка | `/?sort=price,mark&dir=asc,desc` | до трёх критериев: `sort` = `updated_at` («Свежесть»), `price`, `mark`; `dir` = `asc` / `desc`. Наличие — отдельный фильтр-тумблер, тип/регион/год — фильтры |
+| Сортировка по умолчанию | `/?sort=updated_at&dir=desc` | «Свежесть»; пустые значения всегда внизу |
 | Страница сорта | `/tea/1/` | формат `/tea/<id>/` |
 | Django Admin | <http://127.0.0.1:8000/admin/> | любой локальный суперпользователь: `admin`, `gZEVI`, `gzevi` |
 | Форма сорта в админке | `/admin/Catalog/tea/1/change/` | все поля + inline-галерея `TeaImage` |
@@ -118,24 +118,30 @@ curl.exe -s "http://127.0.0.1:8000/api/teas/?page_size=1"
 
 ## 1.4 Десктоп-клиенты
 
-Важно: `TEA_BASE_URL` в `.env` указывает на **прод**. Чтобы клиенты работали с
-локальным сервером, переопределите переменные окружения — `python-dotenv` не
-перетирает уже выставленные значения.
+Адрес сервера клиент берёт из сохранённого режима
+(`%APPDATA%\TeaLarder\config.json`), а `.env` задаёт учётные данные и TLS. Если
+клиент уже настроен на прод, смените режим в настройках на «Свой сервер» с
+адресом `http://127.0.0.1:8000` или удалите `config.json` и выберите режим заново.
 
 ```powershell
 cd E:\FOLDER\ChS
-$env:TEA_BASE_URL     = "http://127.0.0.1:8000"
-$env:TEA_VERIFY_SSL   = "False"
-$env:TEA_CA_BUNDLE    = ""
 $env:TEA_API_USER     = "admin"           # локальный суперпользователь
 $env:TEA_API_PASSWORD = "<его пароль>"    # без пары клиент работает только на чтение
+$env:TEA_VERIFY_SSL   = "False"
+$env:TEA_CA_BUNDLE    = ""
 
 .\.venv\Scripts\python.exe -m desktop.table
-.\.venv\Scripts\python.exe -m desktop
+.\.venv\Scripts\python.exe -m desktop.showcase
 ```
 
 Особенности:
 
+- `python -m desktop` без имени модуля — лаунчер: он предлагает выбрать режим и в
+  локальном режиме поднимает собственный сервер с данными в `state/local`, а не
+  подключается к `runserver`; для работы с базой из `runserver` запускайте
+  `desktop.table` или `desktop.showcase` напрямую;
+- `TEA_BASE_URL` из `.env` — значение по умолчанию; сохранённый в `config.json`
+  режим важнее;
 - локальный `.env` содержит `TEA_API_USER=api`, но пользователя `api` в локальной
   базе нет — с этой парой сервер ответит **401**; для записи нужен локальный логин;
 - без логина/пароля (`session.auth is None`) клиенты открываются в режиме
@@ -203,9 +209,11 @@ $env:TEA_API_PASSWORD = "<его пароль>"    # без пары клиен�
 | В LAN | <http://192.168.1.215/> |
 | Данные | SQLite `db.sqlite3`, 101 сорт, 5 картинок галереи |
 
-Разовая настройка сервера, firewall, DDNS, сертификат и reverse proxy уже
-описаны в [`deploy/README.md`](../../deploy/README.md) и
-[`deploy/synology.md`](../../deploy/synology.md) — здесь только обновление версии.
+Разовая настройка сервера (пакеты, venv, `.env`, БД, systemd, nginx, firewall)
+здесь не описана: она зависит от площадки. Шаблон production-переменных —
+[`.env.example`](../../.env.example), контейнерный вариант — [`Dockerfile`](../../Dockerfile)
+и [`docker-compose.yml`](../../docker-compose.yml). Ниже — обновление уже
+развёрнутого сервера.
 
 Чек-лист быстрого обновления:
 
@@ -390,7 +398,7 @@ desktop/
 Если обновить только `desktop/`, приложение упадёт с
 `ModuleNotFoundError: No module named 'shared'` (или `shared.art`/`shared.format`).
 
-## 2.9.1 Этап 7: аккаунты, режимы и публичная витрина
+## 2.9.1 Аккаунты, режимы и публичная витрина
 
 Дополнительно к предыдущим шагам копируются:
 
@@ -480,12 +488,15 @@ sudo systemctl restart tealarder
 
 # 3. Ссылки
 
-- [`README.md`](../../README.md) — обзор проекта, стек, API.
-- [`deploy/README.md`](../../deploy/README.md) — первичная установка на Debian:
-  пакеты, venv, `.env`, БД, systemd, nginx, firewall.
-- [`deploy/synology.md`](../../deploy/synology.md) — VM в Synology VMM, сеть,
-  DDNS, сертификат, reverse proxy, firewall DSM.
-- [`deploy/env.example`](../../deploy/env.example) — шаблон production-`.env`.
+- [`README.md`](../../README.md) — обзор проекта, быстрый старт, стек, API.
+- [`accounts.md`](accounts.md) — режимы, регистрация и вход, 2FA, публичная
+  витрина, настройка аккаунтов на сервере.
+- [`desktop-clients.md`](desktop-clients.md) — клиенты: возможности, настройки
+  подключения, режимы и аккаунты.
+- [`development.md`](development.md) — структура проекта, графика, сборка exe.
+- [`.env.example`](../../.env.example) — шаблон production-`.env`.
+- [`Dockerfile`](../../Dockerfile) и [`docker-compose.yml`](../../docker-compose.yml) —
+  серверный контейнер.
 - [`Catalog/_gen_stock_photos.py`](../../Catalog/_gen_stock_photos.py) — генератор
   стоковых сцен и SVG-спрайта иконок.
 - [`docs/Instructions/comands.txt`](comands.txt) — шпаргалка по командам Django.
