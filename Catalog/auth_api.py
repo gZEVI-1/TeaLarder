@@ -49,6 +49,7 @@ from .auth import (
     verify_email_code,
     verify_totp,
 )
+from .dedup import find_duplicate
 from .models import ApiToken, EmailCode, Tea, TeaImage
 from .net import client_ip, is_direct_loopback
 from .qr import qr_data_uri
@@ -779,7 +780,18 @@ class ImportLocalTeaView(APIView):
         tea = Tea.objects.filter(source_key=source_key).order_by("id").first()
         created = tea is None
         if tea is None:
-            tea = Tea.objects.create(owner=None, source_key=source_key, **values)
+            # Копия могла появиться до стабильных ключей: узнаём её по
+            # содержимому и закрепляем за ней текущий source_key.
+            tea = find_duplicate(Tea.objects.all(), values)
+            if tea is not None:
+                if tea.source_key != source_key:
+                    tea.source_key = source_key
+                    tea.save(update_fields=["source_key"])
+                created = False
+            else:
+                tea = Tea.objects.create(
+                    owner=None, source_key=source_key, **values
+                )
         created_images = 0
         if created:
             photo = request.FILES.get("photo")
@@ -824,11 +836,26 @@ class ImportTeaView(APIView):
         serializer.is_valid(raise_exception=True)
         data = dict(serializer.validated_data)
         source_key = data.pop("source_key")
-        tea, created = Tea.objects.get_or_create(
-            owner=request.user,
-            source_key=source_key,
-            defaults=data,
-        )
+        tea = Tea.objects.filter(
+            owner=request.user, source_key=source_key
+        ).first()
+        created = tea is None
+        if tea is None:
+            # Старые переносы могли создать копию с другим ключом. Не
+            # добавляем ещё одну: узнаём её по содержимому и закрепляем
+            # за ней актуальный source_key.
+            tea = find_duplicate(Tea.objects.filter(owner=request.user), data)
+            if tea is not None:
+                if tea.source_key != source_key:
+                    tea.source_key = source_key
+                    tea.save(update_fields=["source_key"])
+                created = False
+            else:
+                tea = Tea.objects.create(
+                    owner=request.user,
+                    source_key=source_key,
+                    **data,
+                )
         return Response(
             {"id": tea.pk, "created": created},
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,

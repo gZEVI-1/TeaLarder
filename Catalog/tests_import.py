@@ -63,6 +63,36 @@ class ImportApiTests(APITestCase):
         tea = Tea.objects.get(pk=first.data["id"])
         self.assertEqual(tea.source_key, uuid.UUID(self.source_key))
 
+    def test_import_matches_existing_by_content_with_new_key(self):
+        self.client.force_authenticate(self.owner)
+        old_key = uuid.uuid4()
+        existing = Tea.objects.create(
+            owner=self.owner,
+            source_key=old_key,
+            name="Импортированный",
+            place_of_purchase="Магазин",
+            description="Описание",
+            tea_type="green",
+            availability=True,
+            price="12.50",
+            mark="9.0",
+            year_of_harvest=2024,
+            place_of_harvest="Fujian",
+        )
+        new_key = str(uuid.uuid4())
+        payload = dict(self.payload, source_key=new_key)
+
+        response = self.client.post(
+            "/api/import/teas/", payload, format="json"
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(response.data["created"])
+        self.assertEqual(response.data["id"], existing.pk)
+        existing.refresh_from_db()
+        self.assertEqual(existing.source_key, uuid.UUID(new_key))
+        self.assertEqual(Tea.objects.filter(owner=self.owner).count(), 1)
+
     def test_import_requires_source_key(self):
         self.client.force_authenticate(self.owner)
         payload = dict(self.payload)
@@ -176,6 +206,36 @@ class LocalImportTests(APITestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertFalse(response.data["created"])
         self.assertEqual(response.data["id"], local_tea.pk)
+        self.assertEqual(Tea.objects.count(), 1)
+
+    @override_settings(DEPLOYMENT_MODE="local")
+    def test_local_import_matches_existing_by_content_with_new_key(self):
+        old_key = uuid.uuid4()
+        existing = Tea.objects.create(
+            owner=self.local_user,
+            source_key=old_key,
+            name="Из облака",
+            place_of_purchase="Магазин",
+            description="Описание",
+            tea_type="green",
+            availability=True,
+            price="10.00",
+            mark="8.0",
+            year_of_harvest=2024,
+            place_of_harvest="Fujian",
+        )
+        new_key = str(uuid.uuid4())
+        payload = dict(self.payload, source_key=new_key)
+
+        response = self.client.post(
+            "/api/import/local/teas/", payload, format="multipart"
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(response.data["created"])
+        self.assertEqual(response.data["id"], existing.pk)
+        existing.refresh_from_db()
+        self.assertEqual(existing.source_key, uuid.UUID(new_key))
         self.assertEqual(Tea.objects.count(), 1)
 
     @override_settings(DEPLOYMENT_MODE="local")
