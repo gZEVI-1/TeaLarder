@@ -121,6 +121,23 @@ class LocalImportTests(APITestCase):
         "place_of_harvest": "Fujian",
     }
 
+    def setUp(self):
+        # Локальный импорт больше не анонимный: он создаёт записи и файлы,
+        # поэтому требует Basic/Token-аутентификации локального пользователя.
+        self.local_user = User.objects.create_user(
+            username="local", email="local@example.com", password="secret"
+        )
+        self.client.force_authenticate(self.local_user)
+
+    @override_settings(DEPLOYMENT_MODE="local")
+    def test_local_import_requires_authentication(self):
+        self.client.force_authenticate(None)
+        response = self.client.post(
+            "/api/import/local/teas/", self.payload, format="multipart"
+        )
+        self.assertIn(response.status_code, (401, 403))
+        self.assertEqual(Tea.objects.count(), 0)
+
     @override_settings(DEPLOYMENT_MODE="local")
     def test_local_import_creates_unowned_tea_with_photo(self):
         data = dict(self.payload)

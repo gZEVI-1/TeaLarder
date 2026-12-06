@@ -4,7 +4,6 @@ import logging
 from urllib.parse import urlencode, urlparse
 
 import requests
-from django import forms
 from django.conf import settings
 from django.contrib.auth import (
     authenticate,
@@ -22,6 +21,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from .auth import (
@@ -50,8 +50,11 @@ from .auth import (
     verify_totp,
 )
 from .models import ApiToken, EmailCode, Tea, TeaImage
+from .net import client_ip, is_direct_loopback
 from .qr import qr_data_uri
+from .redirects import safe_next_url
 from .serializers import TeaImportSerializer
+from .uploads import ensure_gallery_capacity, validate_image_upload
 from tea_larder.version import __version__
 
 LOGGER = logging.getLogger(__name__)
@@ -59,7 +62,7 @@ User = get_user_model()
 
 
 def _ip(request) -> str | None:
-    return request.META.get("REMOTE_ADDR") or None
+    return client_ip(request)
 
 
 def user_payload(user) -> dict:
@@ -134,6 +137,8 @@ class MetaView(APIView):
 
 class RegisterView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "register"
 
     def post(self, request):
         if not settings.REGISTRATION_OPEN:
@@ -181,6 +186,8 @@ class RegisterView(APIView):
 
 class LoginView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "login"
 
     def post(self, request):
         email = normalize_email(request.data.get("email"))
@@ -215,6 +222,8 @@ class LoginView(APIView):
 
 class Login2FAView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "login_2fa"
 
     def post(self, request):
         payload = unsign_payload(request.data.get("challenge") or "", max_age=300)
@@ -233,6 +242,13 @@ class Login2FAView(APIView):
         if profile.email_verified_at is None and not user.is_superuser:
             return Response(_verification_payload(user))
 
+        throttle_key = f"2fa:{user.pk}:{_ip(request)}"
+        if login_throttled(throttle_key):
+            return Response(
+                {"detail": "Слишком много попыток. Подождите минуту."},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+
         matched = verify_totp(profile.totp_secret, code) or consume_recovery_code(
             profile, code
         )
@@ -241,10 +257,12 @@ class Login2FAView(APIView):
             email_record = verify_email_code(user.email, "2fa", code)
             matched = email_record is not None
         if not matched:
+            note_login_failure(throttle_key)
             return Response(
                 {"detail": "Неверный код."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        clear_login_failures(throttle_key)
         if email_record is not None:
             email_record.delete()
         return Response({"token": issue_token(user), "user": user_payload(user)})
@@ -252,6 +270,8 @@ class Login2FAView(APIView):
 
 class EmailCodeRequestView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "email_code"
 
     def post(self, request):
         email = normalize_email(request.data.get("email"))
@@ -282,6 +302,8 @@ class EmailCodeRequestView(APIView):
 
 class EmailCodeVerifyView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "email_code_verify"
 
     def post(self, request):
         email = normalize_email(request.data.get("email"))
@@ -333,6 +355,8 @@ class EmailCodeVerifyView(APIView):
 
 class PasswordResetConfirmView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "password_reset"
 
     def post(self, request):
         user = check_password_reset_token(request.data.get("reset_token") or "")
@@ -355,6 +379,8 @@ class PasswordSetView(APIView):
     """Задать пароль после входа через Google или сменить текущий."""
 
     permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "password_set"
 
     def post(self, request):
         new_password = request.data.get("new_password") or ""
@@ -421,6 +447,8 @@ class LogoutView(APIView):
 
 class TwoFactorSetupView(APIView):
     permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "two_factor"
 
     def post(self, request):
         profile = profile_for(request.user)
@@ -443,6 +471,8 @@ class TwoFactorSetupView(APIView):
 
 class TwoFactorConfirmView(APIView):
     permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "two_factor"
 
     def post(self, request):
         profile = profile_for(request.user)
@@ -464,6 +494,8 @@ class TwoFactorConfirmView(APIView):
 
 class TwoFactorDisableView(APIView):
     permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "two_factor"
     def post(self, request):
         profile = profile_for(request.user)
         if not profile.totp_enabled:
@@ -494,6 +526,8 @@ class TwoFactorDisableView(APIView):
 
 class EmailTwoFactorView(APIView):
     permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "two_factor"
 
     def post(self, request):
         profile = profile_for(request.user)
@@ -519,6 +553,8 @@ class EmailTwoFactorView(APIView):
 
 class GoogleStartView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "login"
 
     def get(self, request):
         if not (
@@ -530,7 +566,9 @@ class GoogleStartView(APIView):
             )
         state = sign_payload(
             {
-                "next": request.GET.get("next") or "/",
+                # next проверяем до подписи, чтобы в state не попал внешний
+                # URL; на callback проверяем ещё раз (старые/подменённые state).
+                "next": safe_next_url(request, request.GET.get("next"), default=""),
                 "format": request.GET.get("format") or "",
             }
         )
@@ -551,6 +589,8 @@ class GoogleStartView(APIView):
 
 class GoogleCallbackView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "login"
 
     def get(self, request):
         if not (
@@ -617,8 +657,8 @@ class GoogleCallbackView(APIView):
             return Response(
                 {"token": issue_token(user), "user": user_payload(user)}
             )
-        destination = state.get("next") or "/"
-        if destination in ("", "/"):
+        destination = safe_next_url(request, state.get("next"), default="")
+        if not destination or destination == "/":
             destination = reverse(
                 "public_index", args=[profile.public_id]
             )
@@ -633,6 +673,8 @@ class GoogleDesktopExchangeView(APIView):
     """
 
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "login"
 
     def post(self, request):
         if not (settings.GOOGLE_CLIENT_ID and settings.GOOGLE_CLIENT_SECRET):
@@ -708,16 +750,18 @@ class GoogleDesktopExchangeView(APIView):
 class ImportLocalTeaView(APIView):
     """Приём сорта из онлайн-аккаунта в локальную базу.
 
-    Доступен только в локальном режиме и только с loopback: это перенос
-    на машину пользователя, а не публичный импорт.
+    Доступен только в локальном режиме, только с loopback и только
+    аутентифицированному пользователю: это перенос на машину пользователя,
+    а не публичный импорт. Без IsAuthenticated анонимный запрос к локальному
+    порту (в том числе через reverse-proxy) мог создавать записи и файлы.
     """
 
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "import_local"
 
     def post(self, request):
-        if settings.DEPLOYMENT_MODE != "local" or request.META.get(
-            "REMOTE_ADDR"
-        ) not in {"127.0.0.1", "::1", "localhost"}:
+        if settings.DEPLOYMENT_MODE != "local" or not is_direct_loopback(request):
             return Response(
                 {"detail": "Локальный импорт доступен только на этой машине."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -736,17 +780,19 @@ class ImportLocalTeaView(APIView):
             tea = Tea.objects.create(owner=None, source_key=source_key, **values)
         created_images = 0
         if created:
-            if request.FILES.get("photo"):
+            photo = request.FILES.get("photo")
+            if photo:
                 try:
-                    forms.ImageField().clean(request.FILES["photo"])
+                    validate_image_upload(photo)
                 except ValidationError:
                     pass
                 else:
-                    tea.photo = request.FILES["photo"]
+                    tea.photo = photo
                     tea.save(update_fields=["photo"])
             for upload in request.FILES.getlist("images"):
                 try:
-                    forms.ImageField().clean(upload)
+                    validate_image_upload(upload)
+                    ensure_gallery_capacity(tea)
                 except ValidationError:
                     continue
                 TeaImage.objects.create(tea=tea, image=upload)
@@ -765,6 +811,8 @@ class ImportTeaView(APIView):
     """Импорт одного сорта из локальной базы. Идемпотентен по source_key."""
 
     permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "import"
 
     def post(self, request):
         from .views import _reject_demo_write
@@ -789,6 +837,8 @@ class ImportImageView(APIView):
     """Добавить изображение галереи к уже импортированному сорту."""
 
     permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "import"
 
     def post(self, request, pk):
         from .views import _reject_demo_write
@@ -801,10 +851,11 @@ class ImportImageView(APIView):
                 {"image": ["Файл не передан."]}, status=status.HTTP_400_BAD_REQUEST
             )
         try:
-            forms.ImageField().clean(upload)
-        except ValidationError:
+            validate_image_upload(upload)
+            ensure_gallery_capacity(tea)
+        except ValidationError as exc:
             return Response(
-                {"image": ["Это не изображение."]},
+                {"image": exc.messages},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         image = TeaImage.objects.create(tea=tea, image=upload)

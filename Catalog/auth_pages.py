@@ -13,17 +13,19 @@ from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from .auth import (
     check_password_reset_token,
+    clear_login_failures,
     code_resend_too_soon,
     consume_recovery_code,
     generate_recovery_codes,
     generate_totp_secret,
     issue_email_code,
+    login_throttled,
     normalize_email,
+    note_login_failure,
     password_reset_token,
     profile_for,
     sign_payload,
@@ -44,18 +46,16 @@ from .auth_forms import (
     VerifyForm,
 )
 from .models import Profile
+from .net import client_ip
 from .qr import qr_data_uri
+from .redirects import safe_next_url
 
 User = get_user_model()
 
 
 def _safe_next(request, default: str = "/") -> str:
     candidate = request.POST.get("next") or request.GET.get("next") or ""
-    if candidate and url_has_allowed_host_and_scheme(
-        candidate, allowed_hosts={request.get_host()}, require_https=request.is_secure()
-    ):
-        return candidate
-    return default
+    return safe_next_url(request, candidate, default=default)
 
 
 def _profile_page_url() -> str:
@@ -95,62 +95,78 @@ def login_view(request):
             else:
                 profile = profile_for(user)
                 code = two_factor_form.cleaned_data["code"]
-                matched = verify_totp(profile.totp_secret, code) or consume_recovery_code(
-                    profile, code
-                )
-                email_record = None
-                if not matched and profile.email_2fa_enabled:
-                    email_record = verify_email_code(user.email, "2fa", code)
-                    matched = email_record is not None
-                if matched:
-                    if email_record is not None:
-                        email_record.delete()
-                    django_login(
-                        request, user, backend="Catalog.auth.EmailBackend"
+                throttle_key = f"web-2fa:{user.pk}:{client_ip(request)}"
+                if login_throttled(throttle_key):
+                    two_factor_form.add_error(
+                        None, "Слишком много попыток. Подождите минуту."
                     )
-                    return redirect(_after_login_url(user, next_url))
-                two_factor_form.add_error(None, "Неверный код.")
+                else:
+                    matched = verify_totp(
+                        profile.totp_secret, code
+                    ) or consume_recovery_code(profile, code)
+                    email_record = None
+                    if not matched and profile.email_2fa_enabled:
+                        email_record = verify_email_code(user.email, "2fa", code)
+                        matched = email_record is not None
+                    if matched:
+                        clear_login_failures(throttle_key)
+                        if email_record is not None:
+                            email_record.delete()
+                        django_login(
+                            request, user, backend="Catalog.auth.EmailBackend"
+                        )
+                        return redirect(_after_login_url(user, next_url))
+                    note_login_failure(throttle_key)
+                    two_factor_form.add_error(None, "Неверный код.")
     elif request.method == "POST":
         if form.is_valid():
             email = normalize_email(form.cleaned_data["email"])
-            user = authenticate(
-                request, username=email, password=form.cleaned_data["password"]
-            )
-            if user is None:
-                form.add_error(None, "Неверный e-mail или пароль.")
+            throttle_key = f"web:{client_ip(request)}:{email}"
+            if login_throttled(throttle_key):
+                form.add_error(
+                    None, "Слишком много попыток. Подождите минуту."
+                )
             else:
-                profile = profile_for(user)
-                if (
-                    profile.email_verified_at is None
-                    and not user.is_superuser
-                ):
-                    if not code_resend_too_soon(user.email, "verify"):
-                        issue_email_code(user.email, "verify", user=user)
-                    messages.info(
-                        request,
-                        "Сначала подтвердите e-mail. Мы отправили код на почту.",
-                    )
-                    return redirect(
-                        f"{reverse('account-verify')}?email={user.email}"
-                    )
-                if profile.totp_enabled or profile.email_2fa_enabled:
-                    if profile.email_2fa_enabled and not code_resend_too_soon(
-                        user.email, "2fa"
-                    ):
-                        issue_email_code(user.email, "2fa", user=user)
-                        email_code_sent = True
-                    two_factor_form = TwoFactorLoginForm(
-                        initial={
-                            "challenge": sign_payload(
-                                {"uid": user.pk, "purpose": "2fa"}
-                            )
-                        }
-                    )
+                user = authenticate(
+                    request, username=email, password=form.cleaned_data["password"]
+                )
+                if user is None:
+                    note_login_failure(throttle_key)
+                    form.add_error(None, "Неверный e-mail или пароль.")
                 else:
-                    django_login(
-                        request, user, backend="Catalog.auth.EmailBackend"
-                    )
-                    return redirect(_after_login_url(user, next_url))
+                    clear_login_failures(throttle_key)
+                    profile = profile_for(user)
+                    if (
+                        profile.email_verified_at is None
+                        and not user.is_superuser
+                    ):
+                        if not code_resend_too_soon(user.email, "verify"):
+                            issue_email_code(user.email, "verify", user=user)
+                        messages.info(
+                            request,
+                            "Сначала подтвердите e-mail. Мы отправили код на почту.",
+                        )
+                        return redirect(
+                            f"{reverse('account-verify')}?email={user.email}"
+                        )
+                    if profile.totp_enabled or profile.email_2fa_enabled:
+                        if profile.email_2fa_enabled and not code_resend_too_soon(
+                            user.email, "2fa"
+                        ):
+                            issue_email_code(user.email, "2fa", user=user)
+                            email_code_sent = True
+                        two_factor_form = TwoFactorLoginForm(
+                            initial={
+                                "challenge": sign_payload(
+                                    {"uid": user.pk, "purpose": "2fa"}
+                                )
+                            }
+                        )
+                    else:
+                        django_login(
+                            request, user, backend="Catalog.auth.EmailBackend"
+                        )
+                        return redirect(_after_login_url(user, next_url))
 
     return render(
         request,

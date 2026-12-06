@@ -2,6 +2,8 @@
 
 from django import forms
 
+from .uploads import validate_image_upload
+
 
 class TeaUploadForm(forms.Form):
     tea_id = forms.IntegerField(
@@ -20,3 +22,9 @@ class TeaUploadForm(forms.Form):
         label="Обложка",
         widget=forms.ClearableFileInput(attrs={"accept": "image/*"}),
     )
+
+    def clean_photo(self):
+        photo = self.cleaned_data.get("photo")
+        if not photo:
+            return photo
+        return validate_image_upload(photo)

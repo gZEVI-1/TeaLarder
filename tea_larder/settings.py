@@ -25,6 +25,14 @@ def env_list(name: str, default: str = "") -> list[str]:
     return [item.strip() for item in raw.split(",") if item.strip()]
 
 
+def env_bool(name: str, default: bool = False) -> bool:
+    """Булева переменная окружения: 1/true/yes/on."""
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
@@ -82,6 +90,9 @@ LOGOUT_REDIRECT_URL = "/"
 REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': [
         # 'rest_framework.permissions.AllowAny',
+        # Чтение открыто (витрина и локальный режим без аккаунта), запись —
+        # только аутентифицированным. Явные permission_classes во вью
+        # остаются, это значение — страховка для новых эндпоинтов.
         'rest_framework.permissions.IsAuthenticatedOrReadOnly',
     ],
     'DEFAULT_AUTHENTICATION_CLASSES': [
@@ -91,6 +102,29 @@ REST_FRAMEWORK = {
     ],
     'DEFAULT_PAGINATION_CLASS': 'Catalog.pagination.TeaPagination',
     'PAGE_SIZE': 20,
+    # Глобальный предохранитель от флуда. Точечные лимиты для входа,
+    # регистрации и e-mail-кодов задаются через throttle_scope во вью.
+    'DEFAULT_THROTTLE_CLASSES': [
+        'rest_framework.throttling.AnonRateThrottle',
+        'rest_framework.throttling.UserRateThrottle',
+    ],
+    'DEFAULT_THROTTLE_RATES': {
+        # В multi-worker продакшене (gunicorn) настройте общий кеш
+        # (Redis/Memcached): при LocMem счётчики у каждого процесса свои.
+        'anon': os.getenv('THROTTLE_ANON', '6000/min'),
+        'user': os.getenv('THROTTLE_USER', '20000/min'),
+        'login': os.getenv('THROTTLE_LOGIN', '30/min'),
+        'login_2fa': os.getenv('THROTTLE_LOGIN_2FA', '30/min'),
+        'register': os.getenv('THROTTLE_REGISTER', '30/hour'),
+        'email_code': os.getenv('THROTTLE_EMAIL_CODE', '30/hour'),
+        'email_code_verify': os.getenv('THROTTLE_EMAIL_CODE_VERIFY', '60/hour'),
+        'password_reset': os.getenv('THROTTLE_PASSWORD_RESET', '30/hour'),
+        'password_set': os.getenv('THROTTLE_PASSWORD_SET', '30/hour'),
+        'two_factor': os.getenv('THROTTLE_TWO_FACTOR', '60/hour'),
+        'import': os.getenv('THROTTLE_IMPORT', '600/hour'),
+        'import_local': os.getenv('THROTTLE_IMPORT_LOCAL', '300/hour'),
+        'upload': os.getenv('THROTTLE_UPLOAD', '300/hour'),
+    },
 }
 
 INSTALLED_APPS = [
@@ -240,6 +274,32 @@ SERVE_MEDIA = os.getenv("TEA_SERVE_MEDIA", "False").strip().lower() in (
     "1", "true", "yes", "on",
 )
 
+# ---------------------------------------------------------------------------
+# Ограничения загрузок: защита от дисковой DoS и «картинок-бомб»
+# ---------------------------------------------------------------------------
+# Django сам ограничивает только число полей/файлов в multipart-запросе.
+# Размер и число пикселей проверяет Catalog.uploads на каждом пути приёма.
+TEA_MAX_IMAGE_BYTES = int(
+    os.getenv("TEA_MAX_IMAGE_BYTES", str(10 * 1024 * 1024))
+)
+TEA_MAX_IMAGE_PIXELS = int(
+    os.getenv("TEA_MAX_IMAGE_PIXELS", str(40_000_000))
+)
+TEA_MAX_GALLERY_IMAGES = int(os.getenv("TEA_MAX_GALLERY_IMAGES", "30"))
+TEA_MAX_UPLOAD_REQUESTS_PER_HOUR = int(
+    os.getenv("TEA_MAX_UPLOAD_REQUESTS_PER_HOUR", "60")
+)
+DATA_UPLOAD_MAX_NUMBER_FILES = int(
+    os.getenv("DATA_UPLOAD_MAX_NUMBER_FILES", "40")
+)
+# Верхняя граница тела запроса для не-file полей (12 МБ).
+DATA_UPLOAD_MAX_MEMORY_SIZE = int(
+    os.getenv("DATA_UPLOAD_MAX_MEMORY_SIZE", str(12 * 1024 * 1024))
+)
+FILE_UPLOAD_MAX_MEMORY_SIZE = int(
+    os.getenv("FILE_UPLOAD_MAX_MEMORY_SIZE", str(5 * 1024 * 1024))
+)
+
 
 # ---------------------------------------------------------------------------
 # CORS / CSRF / безопасность (этап 6)
@@ -253,14 +313,43 @@ CORS_ALLOW_ALL_ORIGINS = os.getenv("CORS_ALLOW_ALL_ORIGINS", "False") == "True"
 CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS")
 
 # За nginx запрос приходит по http, но снаружи был https — сообщаем Django.
+SECURE_PROXY_SSL_HEADER = None
 if os.getenv("USE_X_FORWARDED_PROTO", "False") == "True":
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+# Адреса reverse-proxy, которым можно доверять X-Forwarded-For/X-Real-IP.
+# Пусто = заголовкам не доверяем вообще (безопасный вариант по умолчанию).
+TRUSTED_PROXY_IPS = env_list("TRUSTED_PROXY_IPS")
+
+# ---------------------------------------------------------------------------
+# HTTPS, HSTS и cookies (этап 9: закрытие отчёта по безопасности)
+# ---------------------------------------------------------------------------
+# В локальном режиме сайт слушает http://127.0.0.1, поэтому принудительный
+# https сломал бы вход. В self_hosted/cloud HTTPS обязателен по умолчанию;
+# при нестандартной схеме значения переопределяются в .env.
+_HTTPS_DEFAULT = not DEBUG and DEPLOYMENT_MODE in {"self_hosted", "cloud"}
+
+SECURE_SSL_REDIRECT = env_bool("SECURE_SSL_REDIRECT", _HTTPS_DEFAULT)
+SECURE_HSTS_SECONDS = int(
+    os.getenv("SECURE_HSTS_SECONDS", "31536000" if _HTTPS_DEFAULT else "0")
+)
+SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool(
+    "SECURE_HSTS_INCLUDE_SUBDOMAINS", _HTTPS_DEFAULT
+)
+SECURE_HSTS_PRELOAD = env_bool("SECURE_HSTS_PRELOAD", _HTTPS_DEFAULT)
+
+# Явный SameSite для сессионной и CSRF-куки. Lax не ломает обычные переходы,
+# но не отправляет куку с POST-запросов со сторонних сайтов (CSRF-защита).
+SESSION_COOKIE_SAMESITE = os.getenv("SESSION_COOKIE_SAMESITE", "Lax")
+CSRF_COOKIE_SAMESITE = os.getenv("CSRF_COOKIE_SAMESITE", "Lax")
+SESSION_COOKIE_HTTPONLY = True
+CSRF_COOKIE_HTTPONLY = False  # шаблоны читают csrftoken для fetch
+SESSION_COOKIE_SECURE = env_bool("SECURE_COOKIES", _HTTPS_DEFAULT)
+CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
+SECURE_REFERRER_POLICY = "same-origin"
 
 if not DEBUG:
     SECURE_CONTENT_TYPE_NOSNIFF = True
     X_FRAME_OPTIONS = "DENY"
-    SECURE_SSL_REDIRECT = os.getenv("SECURE_SSL_REDIRECT", "False") == "True"
-    SESSION_COOKIE_SECURE = os.getenv("SECURE_COOKIES", "False") == "True"
-    CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
 
 

@@ -23,10 +23,17 @@ import time
 import uuid
 from pathlib import Path
 
+from shared.private_files import (
+    ensure_private_dir,
+    restrict_directory,
+    write_private_text,
+)
+
 APP_NAME = "TeaLarder"
 LOCAL_HOST = "127.0.0.1"
 LOCAL_PORT = 0  # 0 — свободный порт выбирает ОС при каждом запуске
 LOCAL_URL = ""
+LOCAL_KEYRING_SERVICE = "TeaLarder-local"
 
 LOGGER = logging.getLogger("desktop.runtime")
 
@@ -80,7 +87,8 @@ def client_mode() -> str | None:
 def _ensure_dirs() -> Path:
     data = app_data_dir()
     for name in ("", "media", "logs"):
-        (data / name).mkdir(parents=True, exist_ok=True)
+        ensure_private_dir(data / name)
+    restrict_directory(data)
     return data
 
 
@@ -93,10 +101,7 @@ def _read_or_create_secret(data: Path) -> str:
     except OSError:
         pass
     value = secrets.token_urlsafe(64)
-    try:
-        path.write_text(value, encoding="utf-8")
-    except OSError:
-        pass
+    write_private_text(path, value)
     return value
 
 
@@ -104,30 +109,87 @@ def _local_auth_path(data: Path) -> Path:
     return data / "local_auth.json"
 
 
+def _keyring_account(username: str) -> str:
+    return f"basic:{username}"
+
+
+def _keyring_get(username: str) -> str | None:
+    try:
+        import keyring
+
+        return keyring.get_password(LOCAL_KEYRING_SERVICE, _keyring_account(username))
+    except Exception:  # noqa: BLE001 — keyring может отсутствовать
+        return None
+
+
+def _keyring_set(username: str, password: str) -> bool:
+    try:
+        import keyring
+
+        keyring.set_password(
+            LOCAL_KEYRING_SERVICE, _keyring_account(username), password
+        )
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _write_local_auth(
+    data: Path, username: str, password: str | None = None
+) -> None:
+    payload = {"username": username}
+    if password is not None:
+        # Резервный путь, если системный keyring недоступен. Файл пишется
+        # с правами 0600/ACL «только владелец».
+        payload["password"] = password
+    write_private_text(
+        _local_auth_path(data),
+        json.dumps(payload, ensure_ascii=False, indent=2),
+    )
+
+
 def _load_or_create_local_auth(data: Path) -> tuple[str, str]:
-    """Логин/пароль локального API-пользователя (только этот компьютер)."""
+    """Логин/пароль локального API-пользователя (только этот компьютер).
+
+    Пароль хранится в системном keyring. В `local_auth.json` остаётся
+    только имя пользователя; старые файлы с открытым паролем мигрируют
+    при первом запуске. Если keyring недоступен, используется файл с
+    правами только для владельца.
+    """
+    ensure_private_dir(data)
     path = _local_auth_path(data)
+    payload: dict = {}
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-        username = str(payload.get("username") or "").strip()
-        password = str(payload.get("password") or "")
-        if username and password:
-            return username, password
+        if not isinstance(payload, dict):
+            payload = {}
     except (OSError, ValueError):
-        pass
-    username = "local"
+        payload = {}
+
+    username = str(payload.get("username") or "").strip() or "local"
+    password = _keyring_get(username)
+
+    legacy_password = str(payload.get("password") or "")
+    if password is None and legacy_password:
+        # Миграция старого открытого файла: переносим пароль в keyring и
+        # перезаписываем файл без него.
+        password = legacy_password
+        if _keyring_set(username, password):
+            _write_local_auth(data, username)
+        else:
+            _write_local_auth(data, username, password)
+        return username, password
+
+    if password:
+        if "password" in payload:
+            _write_local_auth(data, username)
+        return username, password
+
     password = secrets.token_urlsafe(32)
-    try:
-        path.write_text(
-            json.dumps(
-                {"username": username, "password": password},
-                ensure_ascii=False,
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
-    except OSError:
-        pass
+    if _keyring_set(username, password):
+        _write_local_auth(data, username)
+    else:
+        _write_local_auth(data, username, password)
     return username, password
 
 
