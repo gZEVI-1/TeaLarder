@@ -25,6 +25,8 @@ from shared.groups import (
 from .forms import TeaUploadForm
 from .models import REGIONS, TEA_TYPES, Profile, Tea, TeaImage
 from .serializers import TeaImageSerializer, TeaSerializer
+from .throttles import WriteRateThrottle
+from .uploads import ensure_gallery_capacity, upload_allowed, validate_image_upload
 
 from django.utils import timezone
 from datetime import timedelta
@@ -458,6 +460,8 @@ class TeaViewSet(viewsets.ModelViewSet):
     queryset = Tea.objects.prefetch_related('images').all()
     serializer_class = TeaSerializer
     permission_classes = [IsAuthenticatedOrReadOnly]
+    # Чтение не ограничиваем, запись — да: она создаёт записи и файлы.
+    throttle_classes = [WriteRateThrottle]
 
     def get_queryset(self):
         return _visible_teas(self.request.user).prefetch_related('images')
@@ -512,6 +516,7 @@ class TeaImageViewSet(viewsets.ModelViewSet):
 
     serializer_class = TeaImageSerializer
     permission_classes = [IsAuthenticatedOrReadOnly]
+    throttle_classes = [WriteRateThrottle]
     pagination_class = None
 
     def get_queryset(self):
@@ -765,7 +770,13 @@ def upload_view(request):
         # обложку и размер галереи, чтобы не искать номер руками.
         tea = available.filter(pk=initial["tea_id"]).first()
 
-    if request.method == "POST" and form.is_valid():
+    upload_blocked = request.method == "POST" and not upload_allowed(request.user)
+    if upload_blocked:
+        form.add_error(
+            None,
+            "Слишком много загрузок за час. Попробуйте позже.",
+        )
+    elif request.method == "POST" and form.is_valid():
         tea = available.filter(pk=form.cleaned_data["tea_id"]).first()
         if tea is None:
             form.add_error(
@@ -780,12 +791,12 @@ def upload_view(request):
                 tea.save()
                 cover_saved = True
 
-            image_field = forms.ImageField()
             created = 0
             skipped: list[str] = []
             for upload in request.FILES.getlist("images"):
                 try:
-                    image_field.clean(upload)
+                    validate_image_upload(upload)
+                    ensure_gallery_capacity(tea)
                 except forms.ValidationError:
                     skipped.append(upload.name)
                     continue

@@ -4,6 +4,7 @@ import re
 
 from django.contrib.auth import get_user_model
 from django.core import mail
+from django.core.cache import cache
 from django.test import TestCase, override_settings
 
 from Catalog.auth import totp_now
@@ -23,6 +24,7 @@ def code_from_mail() -> str:
 @override_settings(MAILERS=MAILERS_TEST)
 class WebAuthTests(TestCase):
     def setUp(self):
+        cache.clear()
         mail.outbox.clear()
 
     def register(
