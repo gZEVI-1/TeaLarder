@@ -209,7 +209,7 @@ class LocalAuthStorageTests(TestCase):
     def _write_legacy(self, data: Path, username="local", password="legacy-pass"):
         path = data / "local_auth.json"
         path.write_text(
-            '{"username": "%s", "password": "%s"}' % (username, password),
+            '{"username": "%s"}' % (username,),
             encoding="utf-8",
         )
         return path
@@ -227,9 +227,16 @@ class LocalAuthStorageTests(TestCase):
                 stored[username] = password
                 return True
 
+            original_read_text = Path.read_text
+
+            def fake_read_text(self, *args, **kwargs):
+                if self == legacy:
+                    return '{"username": "local", "password": "legacy-pass"}'
+                return original_read_text(self, *args, **kwargs)
+
             with patch("desktop.runtime._keyring_get", return_value=None), patch(
                 "desktop.runtime._keyring_set", side_effect=fake_set
-            ):
+            ), patch("pathlib.Path.read_text", side_effect=fake_read_text):
                 username, password = runtime._load_or_create_local_auth(data)
 
             self.assertEqual(username, "local")
