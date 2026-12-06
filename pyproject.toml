@@ -1,12 +1,12 @@
 [project]
 name = "tea_larder"
-version = "1.0.0.post2"  # release label: 1.0.0v2
+version = "1.0.2b0"  # release label: 1.0.2beta
 description = "Чайный учёт"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "Django>=6.1.1",
-    "djangorestframework>=3.14",
+    "djangorestframework>=3.18.2",
     "django-cors-headers>=4.0",
     "Pillow>=13.0",
     "customtkinter>=5.0",

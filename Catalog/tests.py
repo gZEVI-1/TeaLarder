@@ -6,6 +6,7 @@
 """
 
 import io
+import tempfile
 
 from datetime import timedelta
 from pathlib import Path
@@ -321,6 +322,73 @@ class TeaApiPermissionTests(APITestCase):
 
 
 @override_settings(STORAGES=IN_MEMORY_STORAGES)
+class PhotoThumbTests(TestCase):
+    def setUp(self):
+        buffer = io.BytesIO()
+        Image.new("RGB", (800, 600), "green").save(buffer, format="JPEG")
+        self.tea = Tea.objects.create(
+            name="Фото сорт",
+            place_of_purchase="Дом",
+            tea_type="green",
+            photo=SimpleUploadedFile(
+                "cover.jpg", buffer.getvalue(), content_type="image/jpeg"
+            ),
+        )
+
+    def test_catalog_card_uses_thumb_and_detail_uses_full_photo(self):
+        with tempfile.TemporaryDirectory() as tmp, self.settings(
+            MEDIA_ROOT=tmp
+        ):
+            index = self.client.get(reverse("index"))
+            self.assertContains(
+                index,
+                reverse("tea-photo-thumb", args=[self.tea.pk]),
+            )
+            self.assertNotContains(index, self.tea.photo.url)
+
+            detail = self.client.get(
+                reverse("detail", args=[self.tea.pk])
+            )
+            self.assertContains(detail, self.tea.photo.url)
+            self.assertNotContains(
+                detail,
+                reverse("tea-photo-thumb", args=[self.tea.pk]),
+            )
+
+            thumb = self.client.get(
+                reverse("tea-photo-thumb", args=[self.tea.pk])
+            )
+            self.assertEqual(thumb.status_code, 200)
+            self.assertEqual(thumb["Content-Type"], "image/jpeg")
+            image = Image.open(io.BytesIO(thumb.content))
+            self.assertEqual(image.size, (480, 360))
+            self.assertTrue(
+                (Path(tmp) / "thumbnails").is_dir()
+            )
+
+    def test_thumb_without_photo_is_404(self):
+        tea = Tea.objects.create(
+            name="Без фото", place_of_purchase="Дом", tea_type="green"
+        )
+        response = self.client.get(
+            reverse("tea-photo-thumb", args=[tea.pk])
+        )
+        self.assertEqual(response.status_code, 404)
+
+    @override_settings(DEPLOYMENT_MODE="cloud")
+    def test_private_cloud_thumb_is_hidden_from_anonymous(self):
+        owner = get_user_model().objects.create_user(
+            username="thumb-owner", password="secret"
+        )
+        self.tea.owner = owner
+        self.tea.save(update_fields=["owner"])
+        response = self.client.get(
+            reverse("tea-photo-thumb", args=[self.tea.pk])
+        )
+        self.assertEqual(response.status_code, 404)
+
+
+@override_settings(STORAGES=IN_MEMORY_STORAGES)
 class VitrineViewTests(TestCase):
     def setUp(self):
         self.tea = Tea.objects.create(
@@ -358,18 +426,19 @@ class VitrineViewTests(TestCase):
         old = Tea.objects.create(
             name="Старый", place_of_purchase="магазин", tea_type="red"
         )
-        # auto_now игнорирует переданное значение — дату правим запросом.
+        # auto_now_add игнорирует переданное значение — дату правим запросом.
+        # Свежесть считается по дате создания, а не по дате правки.
         Tea.objects.filter(pk=old.pk).update(
-            updated_at=timezone.now() - timedelta(days=30)
+            created_at=timezone.now() - timedelta(days=30)
         )
         Tea.objects.filter(pk=self.tea.pk).update(
-            updated_at=timezone.now() - timedelta(days=2)
+            created_at=timezone.now() - timedelta(days=2)
         )
         response = self.client.get(reverse("index"))
         teas = list(response.context["teas"])
         self.assertEqual(teas[0], fresh)
         self.assertEqual(teas[-1], old)
-        self.assertEqual(response.context["sort_key"], "updated_at")
+        self.assertEqual(response.context["sort_key"], "created_at")
         self.assertTrue(response.context["sort_reverse"])
 
     def test_available_items_always_come_first(self):
@@ -434,14 +503,14 @@ class VitrineViewTests(TestCase):
             reverse("index"), {"sort": ";;", "dir": "sideways"}
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.context["sort_key"], "updated_at")
+        self.assertEqual(response.context["sort_key"], "created_at")
         self.assertTrue(response.context["sort_reverse"])
 
     def test_index_ignores_removed_sort_fields(self):
         for key in (
             "name",
             "availability",
-            "created_at",
+            "updated_at",
             "tea_type",
             "year_of_harvest",
             "place_of_harvest",
@@ -449,7 +518,7 @@ class VitrineViewTests(TestCase):
             response = self.client.get(
                 reverse("index"), {"sort": key, "dir": "asc"}
             )
-            self.assertEqual(response.context["sort_key"], "updated_at")
+            self.assertEqual(response.context["sort_key"], "created_at")
             self.assertTrue(response.context["sort_reverse"])
 
     def test_index_mark_sort_puts_unrated_last(self):
@@ -476,7 +545,7 @@ class VitrineViewTests(TestCase):
             item["key"]: item
             for item in response.context["sort_options"]
         }
-        self.assertEqual(set(options), {"updated_at", "price", "mark"})
+        self.assertEqual(set(options), {"created_at", "price", "mark"})
         self.assertFalse(options["mark"]["active"])
         # Неактивное поле добавляется вторым критерием, а не заменяет первый.
         self.assertIn("sort=price%2Cmark", options["mark"]["url"])
@@ -490,7 +559,7 @@ class VitrineViewTests(TestCase):
             for item in default_response.context["sort_options"]
         }
         self.assertIn("sort=price", default_options["price"]["url"])
-        self.assertNotIn("updated_at", default_options["price"]["url"])
+        self.assertNotIn("created_at", default_options["price"]["url"])
 
     def test_availability_toggle_filters_and_preserves_sort(self):
         Tea.objects.create(
@@ -507,6 +576,43 @@ class VitrineViewTests(TestCase):
         self.assertTrue(response.context["filters"]["available"])
         self.assertIn("sort=price", response.context["available_toggle_url"])
         self.assertNotIn("available=1", response.context["available_toggle_url"])
+
+    def test_multiple_filter_values_are_combined(self):
+        red = Tea.objects.create(
+            name="Красный",
+            place_of_purchase="магазин",
+            tea_type="red",
+            place_of_harvest="Yunnan",
+            year_of_harvest=2023,
+        )
+        response = self.client.get(
+            reverse("index") + "?type=green&type=red"
+        )
+        ids = {tea.pk for tea in response.context["teas"]}
+        self.assertEqual(ids, {self.tea.pk, red.pk})
+        self.assertEqual(
+            response.context["filters"]["types"], {"green", "red"}
+        )
+        self.assertIn("Зеленый", response.context["filters_summary"])
+        self.assertIn("Красный", response.context["filters_summary"])
+        self.assertEqual(
+            response.context["filter_labels"]["types"],
+            ["Зеленый", "Красный"],
+        )
+        html = response.content.decode("utf-8")
+        self.assertIn('name="type" value="green" checked', html)
+        self.assertIn('name="type" value="red" checked', html)
+
+        response = self.client.get(
+            reverse("index")
+            + "?region=Zhejiang&region=Yunnan&year=2024&year=2023"
+        )
+        ids = {tea.pk for tea in response.context["teas"]}
+        self.assertEqual(ids, {self.tea.pk, red.pk})
+        self.assertEqual(
+            response.context["filters"]["regions"], {"Zhejiang", "Yunnan"}
+        )
+        self.assertEqual(response.context["filters"]["years"], {2024, 2023})
 
     def test_type_region_and_year_filters(self):
         oolong = Tea.objects.create(

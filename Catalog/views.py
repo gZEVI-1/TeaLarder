@@ -4,7 +4,7 @@ from django import forms
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.db.models import Count, F, Q
-from django.http import Http404
+from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.templatetags.static import static
 from django.urls import reverse
@@ -15,6 +15,8 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticatedOrReadOnly
 
+from PIL import Image
+
 from shared.groups import (
     GROUP_LABELS,
     GROUP_TYPES,
@@ -23,8 +25,11 @@ from shared.groups import (
 )
 
 from .forms import TeaUploadForm
+from .images import thumb_bytes
 from .models import REGIONS, TEA_TYPES, Profile, Tea, TeaImage
 from .serializers import TeaImageSerializer, TeaSerializer
+from .throttles import WriteRateThrottle
+from .uploads import ensure_gallery_capacity, upload_allowed, validate_image_upload
 
 from django.utils import timezone
 from datetime import timedelta
@@ -35,17 +40,18 @@ from datetime import timedelta
 # ---------------------------------------------------------------------------
 # Базовая сортировка «в наличии — впереди» не показывается и не подписывается:
 # она всегда применяется до критериев пользователя. В критериях оставлены
-# только цена, оценка и свежесть (updated_at); на сайте поле называется
-# «Свежесть». Наличие — отдельный фильтр-тумблер, тип/регион/год — фильтры.
+# только цена, оценка и свежесть (created_at); на сайте поле называется
+# «Свежесть». Свежесть — дата добавления сорта, а не дата последнего
+# редактирования: правка карточки не должна поднимать её в начало.
 #
 # (ключ, подпись, иконка, направление по умолчанию)
 SORT_OPTIONS = (
-    ("updated_at", "Свежесть", "refresh", "desc"),
+    ("created_at", "Свежесть", "refresh", "desc"),
     ("price", "Цена", "tag", "asc"),
     ("mark", "Оценка", "star", "desc"),
 )
 
-DEFAULT_SORT = ("updated_at", "desc")
+DEFAULT_SORT = ("created_at", "desc")
 MAX_SORTS = 3
 SORT_DEFAULTS = {
     key: direction for key, _label, _icon, direction in SORT_OPTIONS
@@ -60,7 +66,7 @@ SORT_ICONS = {
 # Выражение для каждого поля. nulls_last=True прячет пустые значения вниз
 # при любом направлении.
 SORT_EXPRESSIONS = {
-    "updated_at": F("updated_at"),
+    "created_at": F("created_at"),
     "price": F("price"),
     "mark": F("mark"),
 }
@@ -99,39 +105,53 @@ def _sort_params(request) -> list[tuple[str, str]]:
 
 
 def _filter_params(request) -> dict:
-    """?available=1&type=oolong&region=Yunnan&year=2024."""
+    """Разбирает фильтры витрины, поддерживая несколько значений.
+
+    Один параметр — один вариант, поэтому ``?type=green&type=red`` даёт
+    набор из двух типов; старые ссылки с одним ``type=`` работают как раньше.
+    """
     available = request.GET.get("available", "").strip().lower() in (
         "1",
         "true",
         "on",
         "yes",
     )
-    type_key = request.GET.get("type", "").strip()
-    if type_key not in TYPE_LABELS:
-        type_key = ""
+
+    types = {
+        value.strip()
+        for value in request.GET.getlist("type")
+        if value.strip() in TYPE_LABELS
+    }
     group_key = request.GET.get("group", "").strip()
     if group_key not in GROUP_TYPES:
         group_key = ""
-    year_raw = request.GET.get("year", "").strip()
-    year = int(year_raw) if year_raw.isdigit() else None
+    regions = {
+        value.strip()
+        for value in request.GET.getlist("region")
+        if value.strip()
+    }
+    years: set[int] = set()
+    for value in request.GET.getlist("year"):
+        raw = value.strip()
+        if raw.isdigit():
+            years.add(int(raw))
     return {
         "available": available,
-        "type": type_key,
+        "types": types,
         "group": group_key,
-        "region": request.GET.get("region", "").strip(),
-        "year": year,
+        "regions": regions,
+        "years": years,
     }
 
 
 def _filters_active(filters: dict) -> int:
-    return sum(
-        (
-            bool(filters["available"]),
-            bool(filters["type"]),
-            bool(filters["group"]),
-            bool(filters["region"]),
-            filters["year"] is not None,
-        )
+    """Сколько значений фильтров выбрано (для бейджа панели)."""
+    return (
+        int(bool(filters["available"]))
+        + len(filters["types"])
+        + int(bool(filters["group"]))
+        + len(filters["regions"])
+        + len(filters["years"])
     )
 
 
@@ -149,11 +169,14 @@ def _catalog_url(sorts: list[tuple[str, str]], filters: dict) -> str:
     ]
     if filters["available"]:
         params.append(("available", "1"))
-    for key in ("type", "group", "region"):
-        if filters[key]:
-            params.append((key, filters[key]))
-    if filters["year"] is not None:
-        params.append(("year", str(filters["year"])))
+    for code in sorted(filters["types"]):
+        params.append(("type", code))
+    if filters["group"]:
+        params.append(("group", filters["group"]))
+    for code in sorted(filters["regions"]):
+        params.append(("region", code))
+    for year in sorted(filters["years"], reverse=True):
+        params.append(("year", str(year)))
     return "?" + urlencode(params)
 
 
@@ -175,14 +198,14 @@ def _order_teas(queryset, sorts: list[tuple[str, str]]):
 def _apply_filters(queryset, filters: dict, exclude: str | None = None):
     if exclude != "available" and filters["available"]:
         queryset = queryset.filter(availability=True)
-    if exclude != "type" and filters["type"]:
-        queryset = queryset.filter(tea_type=filters["type"])
+    if exclude != "type" and filters["types"]:
+        queryset = queryset.filter(tea_type__in=filters["types"])
     if exclude != "group" and filters["group"]:
         queryset = queryset.filter(tea_type__in=GROUP_TYPES[filters["group"]])
-    if exclude != "region" and filters["region"]:
-        queryset = queryset.filter(place_of_harvest=filters["region"])
-    if exclude != "year" and filters["year"] is not None:
-        queryset = queryset.filter(year_of_harvest=filters["year"])
+    if exclude != "region" and filters["regions"]:
+        queryset = queryset.filter(place_of_harvest__in=filters["regions"])
+    if exclude != "year" and filters["years"]:
+        queryset = queryset.filter(year_of_harvest__in=filters["years"])
     return queryset
 
 
@@ -210,13 +233,12 @@ def _filter_options(filters: dict, base_queryset=None) -> dict:
         for code, label in TEA_TYPES
         if type_counts.get(code)
     ]
-    if filters["type"] and not any(
-        item["key"] == filters["type"] for item in types
-    ):
+    known_types = {item["key"] for item in types}
+    for code in sorted(filters["types"] - known_types):
         types.append(
             {
-                "key": filters["type"],
-                "label": TYPE_LABELS[filters["type"]],
+                "key": code,
+                "label": TYPE_LABELS.get(code, code),
                 "count": 0,
             }
         )
@@ -238,16 +260,15 @@ def _filter_options(filters: dict, base_queryset=None) -> dict:
             region_by_label.items(), key=lambda item: item[0].casefold()
         )
     ]
-    if filters["region"] and not any(
-        item["code"] == filters["region"] for item in regions
-    ):
+    known_regions = {item["code"] for item in regions}
+    for code in sorted(filters["regions"] - known_regions):
         regions.append(
             {
-                "code": filters["region"],
-                "label": REGION_LABELS.get(filters["region"], filters["region"]),
+                "code": code,
+                "label": REGION_LABELS.get(code, code),
             }
         )
-        regions.sort(key=lambda item: item["label"].casefold())
+    regions.sort(key=lambda item: item["label"].casefold())
 
     year_values = {
         year
@@ -259,10 +280,7 @@ def _filter_options(filters: dict, base_queryset=None) -> dict:
             .distinct()
         )
     }
-    years = sorted(year_values, reverse=True)
-    if filters["year"] is not None and filters["year"] not in years:
-        years.append(filters["year"])
-        years.sort(reverse=True)
+    years = sorted(year_values | filters["years"], reverse=True)
 
     return {"types": types, "regions": regions, "years": years}
 
@@ -352,27 +370,37 @@ def _sort_context(sorts: list[tuple[str, str]], filters: dict) -> dict:
     }
 
 
-def _filters_summary(filters: dict, options: dict) -> str:
+def _filters_summary(filters: dict) -> str:
     parts = []
     if filters["available"]:
         parts.append("в наличии")
     if filters["group"]:
         parts.append(GROUP_LABELS.get(filters["group"], filters["group"]))
-    if filters["type"]:
-        parts.append(TYPE_LABELS.get(filters["type"], filters["type"]))
-    if filters["region"]:
+    if filters["types"]:
         parts.append(
-            next(
-                (
-                    option["label"]
-                    for option in options["regions"]
-                    if option["code"] == filters["region"]
-                ),
-                REGION_LABELS.get(filters["region"], filters["region"]),
+            ", ".join(
+                sorted(
+                    (TYPE_LABELS.get(code, code) for code in filters["types"]),
+                    key=str.casefold,
+                )
             )
         )
-    if filters["year"] is not None:
-        parts.append(str(filters["year"]))
+    if filters["regions"]:
+        parts.append(
+            ", ".join(
+                sorted(
+                    (
+                        REGION_LABELS.get(code, code)
+                        for code in filters["regions"]
+                    ),
+                    key=str.casefold,
+                )
+            )
+        )
+    if filters["years"]:
+        parts.append(
+            ", ".join(str(year) for year in sorted(filters["years"], reverse=True))
+        )
     return " · ".join(parts)
 
 
@@ -383,10 +411,29 @@ def _filter_context(
 ) -> dict:
     available_toggle = _with_filters(filters, available=not filters["available"])
     active_filters = _filters_active(filters)
+    type_labels = sorted(
+        (TYPE_LABELS.get(code, code) for code in filters["types"]),
+        key=str.casefold,
+    )
+    region_labels = sorted(
+        (REGION_LABELS.get(code, code) for code in filters["regions"]),
+        key=str.casefold,
+    )
+    year_labels = [str(year) for year in sorted(filters["years"], reverse=True)]
     return {
         "filters": filters,
-        "filters_summary": _filters_summary(filters, options),
+        "filters_summary": _filters_summary(filters),
         "filter_options": options,
+        "filter_labels": {
+            "types": type_labels,
+            "regions": region_labels,
+            "years": year_labels,
+        },
+        "filter_reset_urls": {
+            "types": _catalog_url(sorts, _with_filters(filters, types=set())),
+            "regions": _catalog_url(sorts, _with_filters(filters, regions=set())),
+            "years": _catalog_url(sorts, _with_filters(filters, years=set())),
+        },
         "filters_active": active_filters,
         "available_toggle_url": _catalog_url(sorts, available_toggle),
         "filters_reset_url": _catalog_url(sorts, _filter_params_empty()),
@@ -399,10 +446,10 @@ def _filter_context(
 def _filter_params_empty() -> dict:
     return {
         "available": False,
-        "type": "",
+        "types": set(),
         "group": "",
-        "region": "",
-        "year": None,
+        "regions": set(),
+        "years": set(),
     }
 
 
@@ -417,6 +464,8 @@ class TeaViewSet(viewsets.ModelViewSet):
     queryset = Tea.objects.prefetch_related('images').all()
     serializer_class = TeaSerializer
     permission_classes = [IsAuthenticatedOrReadOnly]
+    # Чтение не ограничиваем, запись — да: она создаёт записи и файлы.
+    throttle_classes = [WriteRateThrottle]
 
     def get_queryset(self):
         return _visible_teas(self.request.user).prefetch_related('images')
@@ -471,6 +520,7 @@ class TeaImageViewSet(viewsets.ModelViewSet):
 
     serializer_class = TeaImageSerializer
     permission_classes = [IsAuthenticatedOrReadOnly]
+    throttle_classes = [WriteRateThrottle]
     pagination_class = None
 
     def get_queryset(self):
@@ -534,6 +584,35 @@ def _is_catalog_owner(user, public_profile=None):
     if public_profile is None:
         return True
     return user == public_profile.user
+
+
+def _thumb_tea_or_404(request, pk):
+    """Сорт, чьё превью можно показать этому пользователю."""
+    tea = get_object_or_404(
+        Tea.objects.select_related("owner__profile"), pk=pk
+    )
+    if _visible_teas(request.user).filter(pk=tea.pk).exists():
+        return tea
+    owner = tea.owner
+    profile = getattr(owner, "profile", None) if owner else None
+    if owner and owner.is_active and profile and profile.showcase_enabled:
+        return tea
+    raise Http404("Фото недоступно.")
+
+
+def tea_photo_thumb_view(request, pk):
+    """Лёгкое превью для сетки каталога; в карточке — полноразмерное фото."""
+    tea = _thumb_tea_or_404(request, pk)
+    if not tea.photo:
+        raise Http404("У сорта нет фото.")
+    try:
+        data = thumb_bytes(tea, settings.MEDIA_ROOT)
+    except (OSError, ValueError, Image.DecompressionBombError):
+        raise Http404("Фото повреждено.")
+    response = HttpResponse(data, content_type="image/jpeg")
+    response["Cache-Control"] = "public, max-age=86400"
+    response["Content-Length"] = str(len(data))
+    return response
 
 
 def _catalog_context(
@@ -724,7 +803,13 @@ def upload_view(request):
         # обложку и размер галереи, чтобы не искать номер руками.
         tea = available.filter(pk=initial["tea_id"]).first()
 
-    if request.method == "POST" and form.is_valid():
+    upload_blocked = request.method == "POST" and not upload_allowed(request.user)
+    if upload_blocked:
+        form.add_error(
+            None,
+            "Слишком много загрузок за час. Попробуйте позже.",
+        )
+    elif request.method == "POST" and form.is_valid():
         tea = available.filter(pk=form.cleaned_data["tea_id"]).first()
         if tea is None:
             form.add_error(
@@ -739,12 +824,12 @@ def upload_view(request):
                 tea.save()
                 cover_saved = True
 
-            image_field = forms.ImageField()
             created = 0
             skipped: list[str] = []
             for upload in request.FILES.getlist("images"):
                 try:
-                    image_field.clean(upload)
+                    validate_image_upload(upload)
+                    ensure_gallery_capacity(tea)
                 except forms.ValidationError:
                     skipped.append(upload.name)
                     continue

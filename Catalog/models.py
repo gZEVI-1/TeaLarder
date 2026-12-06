@@ -115,8 +115,30 @@ class Tea(models.Model):
     def __str__(self):
         return f"{self.id} - {self.availability} - {self.tea_type} - {self.name} - {self.place_of_purchase} - {self.year_of_harvest} - {self.price}"
 
+    def save(self, *args, **kwargs):
+        # Стабильный ключ записи нужен переносу: по нему сервер и локальная
+        # база узнают один и тот же сорт и не создают дубль. Старые записи
+        # получают ключ миграцией 0016; новым назначаем сразу.
+        if not self.source_key:
+            self.source_key = uuid.uuid4()
+            update_fields = kwargs.get("update_fields")
+            if update_fields is not None:
+                kwargs["update_fields"] = list(
+                    dict.fromkeys([*update_fields, "source_key"])
+                )
+        super().save(*args, **kwargs)
+
     def is_available(self):
         return self.availability
+
+    @property
+    def photo_thumb_url(self) -> str:
+        """URL лёгкого превью для сетки каталога (полное фото — в карточке)."""
+        if not self.photo:
+            return ""
+        from django.urls import reverse
+
+        return reverse("tea-photo-thumb", args=[self.pk])
 
     def get_created_at(self):
         return self.created_at

@@ -30,7 +30,14 @@ from dotenv import load_dotenv
 from PIL import Image
 from tkinter import messagebox, simpledialog
 
-from shared.brand import BRAND_NAME, apply_window_icon, logo_image
+from shared.brand import (
+    BOOSTY_URL,
+    BRAND_NAME,
+    GITHUB_URL,
+    apply_window_icon,
+    logo_image,
+)
+from shared.private_files import ensure_private_dir, write_private_text
 from shared.tls import verify as tls_verify
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
@@ -61,6 +68,8 @@ MODES = (
         "Данные будут недоступны без интернета.",
     ),
 )
+MODE_TITLES = {key: title for key, title, _description in MODES}
+MODE_DESCRIPTIONS = {key: description for key, _title, description in MODES}
 
 COLOR_BG = "#F6F0E3"
 COLOR_SURFACE = "#FDFAF2"
@@ -94,12 +103,11 @@ def load_config() -> dict:
 
 
 def save_config(config: dict) -> None:
-    try:
-        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-        with CONFIG_PATH.open("w", encoding="utf-8") as handle:
-            json.dump(config, handle, ensure_ascii=False, indent=2)
-    except OSError:
-        pass
+    ensure_private_dir(CONFIG_DIR)
+    write_private_text(
+        CONFIG_PATH,
+        json.dumps(config, ensure_ascii=False, indent=2),
+    )
 
 
 def base_url_for(config: dict) -> str:
@@ -113,6 +121,40 @@ def base_url_for(config: dict) -> str:
     return CLOUD_URL
 
 
+def app_version() -> str:
+    """Версия из VERSION рядом с проектом (в exe она упакована в _MEIPASS)."""
+    try:
+        root = (
+            Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+        )
+        return (root / "VERSION").read_text(encoding="utf-8").strip()
+    except OSError:
+        return "1.0.2beta"
+
+
+def account_display_name(user: dict | None) -> str:
+    if not user:
+        return "Без аккаунта"
+    return (
+        user.get("display_name")
+        or user.get("email")
+        or "Аккаунт"
+    )
+
+
+def account_avatar_text(user: dict | None, *, local: bool = False) -> str:
+    """Одна буква для кнопки-аватара в верхней панели."""
+    if not user:
+        return "Л" if local else "Г"
+    name = (user.get("display_name") or user.get("email") or "").strip()
+    return name[:1].upper() if name else "А"
+
+
+def mode_title(config: dict) -> str:
+    mode = config.get("mode") or MODE_LOCAL
+    return MODE_TITLES.get(mode, mode)
+
+
 # ---------------------------------------------------------------------------
 # Локальный сервер: в локальном режиме поднимаем manage.py runserver сами
 # ---------------------------------------------------------------------------
@@ -122,9 +164,10 @@ _LOCAL_PROCESS: subprocess.Popen | None = None
 
 def _local_alive(timeout: float = 1.0) -> bool:
     try:
-        response = requests.get(
-            f"{LOCAL_URL}/api/meta/", timeout=timeout, verify=False
-        )
+        # Локальный сервер слушает http://127.0.0.1, поэтому проверять
+        # сертификат нечего. Для всех внешних запросов (AuthClient) проверка
+        # TLS обязательна; отключать её нельзя ни флагом, ни переменной.
+        response = requests.get(f"{LOCAL_URL}/api/meta/", timeout=timeout)
         return response.status_code == 200
     except requests.RequestException:
         return False
@@ -199,6 +242,29 @@ def stop_local_server() -> None:
 
 def _keyring_account(base_url: str) -> str:
     return f"token:{base_url.rstrip('/')}"
+
+
+def local_credentials() -> tuple[str, str] | None:
+    """Basic-пара локального API-пользователя (из .env или desktop.runtime)."""
+    username = os.getenv("TEA_API_USER", "").strip()
+    password = os.getenv("TEA_API_PASSWORD", "")
+    if username and password:
+        return username, password
+    return None
+
+
+def transfer_source_key(tea: dict) -> str:
+    """Стабильный ключ сорта для переноса.
+
+    Сервер и локальная база хранят его в ``source_key``. Если старая
+    инсталляция ещё не отдала ключ, fallback считается от id, а не от URL:
+    порт встроенного сервера меняется при каждом запуске, и прежний ключ
+    создавал дубль при каждом переносе (issue #40).
+    """
+    existing = tea.get("source_key")
+    if existing:
+        return str(existing)
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"tealarder:local:{tea['id']}"))
 
 
 def save_token(base_url: str, token: str) -> None:
@@ -453,7 +519,7 @@ class FirstRunWindow(ctk.CTkToplevel):
         ).pack(anchor="w", padx=28, pady=(10, 4))
         ctk.CTkLabel(
             header,
-            text="Выбор можно поменять позже в настройках аккаунта.",
+            text="Выбор можно поменять позже: шестерёнка → «Режим хранения…».",
             font=(FONT, 12),
             text_color=COLOR_MUTED,
         ).pack(anchor="w", padx=28, pady=(0, 22))
@@ -1401,18 +1467,6 @@ class SettingsWindow(ctk.CTkToplevel):
             body, text="", text_color=COLOR_DANGER, font=(FONT, 10),
             wraplength=500, justify="left",
         )
-        self.error_label.pack(anchor="w")
-
-        ctk.CTkButton(
-            body,
-            text="Сохранить",
-            command=self._save,
-            height=38,
-            corner_radius=19,
-            fg_color=COLOR_ACCENT,
-            hover_color=COLOR_ACCENT_HOVER,
-            font=(FONT, 11, "bold"),
-        ).pack(fill="x", pady=(8, 14))
 
         ctk.CTkButton(
             body,
@@ -1477,6 +1531,20 @@ class SettingsWindow(ctk.CTkToplevel):
             font=(FONT, 10),
         )
         self.email_2fa_button.pack(anchor="w", pady=(4, 12))
+
+        self.error_label.pack(anchor="w")
+
+        # Кнопка сохранения — внизу формы (issue #31), после всех настроек.
+        ctk.CTkButton(
+            body,
+            text="Сохранить",
+            command=self._save,
+            height=38,
+            corner_radius=19,
+            fg_color=COLOR_ACCENT,
+            hover_color=COLOR_ACCENT_HOVER,
+            font=(FONT, 11, "bold"),
+        ).pack(fill="x", pady=(8, 14))
 
         self.transient(master)
         self.grab_set()
@@ -1702,12 +1770,7 @@ class TransferWindow(ctk.CTkToplevel):
             created = 0
             images = 0
             for index, tea in enumerate(teas, start=1):
-                source_key = tea.get("source_key") or str(
-                    uuid.uuid5(
-                        uuid.NAMESPACE_URL,
-                        f"tealarder:{self.local_url}:{tea['id']}",
-                    )
-                )
+                source_key = transfer_source_key(tea)
                 payload = {
                     "source_key": source_key,
                     "name": tea.get("name") or "",
@@ -1849,6 +1912,127 @@ class TransferWindow(ctk.CTkToplevel):
 # ---------------------------------------------------------------------------
 
 
+class LocalCredentialsWindow(ctk.CTkToplevel):
+    """Запрос логина/пароля локального Django, если их нет в окружении.
+
+    Это учётная запись локального сервера (например, `admin` или `local`),
+    а не аккаунт онлайн-сервиса. Пароль не сохраняется на диск: он живёт
+    только в памяти окна переноса.
+    """
+
+    def __init__(self, master, *, error: str = ""):
+        super().__init__(master)
+        apply_window_icon(self)
+        self.result: tuple[str, str] | None = None
+        self.title(f"{BRAND_NAME} — доступ к локальному серверу")
+        self.geometry("480x410")
+        self.resizable(False, False)
+        self.configure(fg_color=COLOR_BG)
+
+        ctk.CTkLabel(
+            self,
+            text="Доступ к локальному серверу",
+            font=(FONT, 17, "bold"),
+            text_color=COLOR_TEXT,
+        ).pack(anchor="w", padx=24, pady=(22, 4))
+        ctk.CTkLabel(
+            self,
+            text=(
+                "Для переноса нужен пользователь локального Django. "
+                "Это не аккаунт онлайн-сервиса. Если пара не задана в "
+                "TEA_API_USER/TEA_API_PASSWORD, введите её здесь."
+            ),
+            font=(FONT, 10),
+            text_color=COLOR_MUTED,
+            justify="left",
+            wraplength=430,
+        ).pack(anchor="w", padx=24, pady=(0, 12))
+
+        body = ctk.CTkFrame(self, fg_color="transparent")
+        body.pack(fill="both", expand=True, padx=24)
+
+        ctk.CTkLabel(
+            body, text="Логин", font=(FONT, 10, "bold"),
+            text_color=COLOR_TEXT,
+        ).pack(anchor="w")
+        self.username_entry = ctk.CTkEntry(
+            body, height=34, corner_radius=8, border_color=COLOR_BORDER,
+            fg_color=COLOR_SURFACE, font=(FONT, 11),
+        )
+        self.username_entry.pack(fill="x", pady=(3, 8))
+
+        ctk.CTkLabel(
+            body, text="Пароль", font=(FONT, 10, "bold"),
+            text_color=COLOR_TEXT,
+        ).pack(anchor="w")
+        self.password_entry = ctk.CTkEntry(
+            body, height=34, corner_radius=8, border_color=COLOR_BORDER,
+            fg_color=COLOR_SURFACE, show="•", font=(FONT, 11),
+        )
+        self.password_entry.pack(fill="x", pady=(3, 8))
+        self.password_entry.bind("<Return>", lambda _event: self._submit())
+
+        self.error_label = ctk.CTkLabel(
+            body, text=error, text_color=COLOR_DANGER, font=(FONT, 10),
+            wraplength=420, justify="left",
+        )
+        self.error_label.pack(anchor="w", pady=(0, 6))
+
+        buttons = ctk.CTkFrame(self, fg_color="transparent")
+        buttons.pack(fill="x", padx=24, pady=(4, 18))
+        ctk.CTkButton(
+            buttons,
+            text="Отмена",
+            command=self._cancel,
+            width=110,
+            height=36,
+            fg_color=COLOR_SOFT,
+            hover_color=COLOR_BORDER,
+            text_color=COLOR_TEXT,
+            font=(FONT, 11),
+        ).pack(side="left")
+        ctk.CTkButton(
+            buttons,
+            text="Продолжить",
+            command=self._submit,
+            width=150,
+            height=36,
+            corner_radius=18,
+            fg_color=COLOR_ACCENT,
+            hover_color=COLOR_ACCENT_HOVER,
+            font=(FONT, 11, "bold"),
+        ).pack(side="right")
+
+        self.transient(master)
+        self.grab_set()
+        self.protocol("WM_DELETE_WINDOW", self._cancel)
+        self.after(100, self._focus)
+
+    def _focus(self):
+        try:
+            self.lift()
+            self.username_entry.focus_force()
+        except tk.TclError:
+            pass
+
+    def _submit(self):
+        username = self.username_entry.get().strip()
+        password = self.password_entry.get()
+        if not username or not password:
+            self.error_label.configure(text="Заполните логин и пароль.")
+            return
+        self.result = (username, password)
+        self.destroy()
+
+    def _cancel(self):
+        self.result = None
+        self.destroy()
+
+    def show(self) -> tuple[str, str] | None:
+        self.wait_window(self)
+        return self.result
+
+
 class OnlineToLocalWindow(ctk.CTkToplevel):
     def __init__(self, master, config: dict):
         super().__init__(master)
@@ -1856,6 +2040,7 @@ class OnlineToLocalWindow(ctk.CTkToplevel):
         self.config = config
         self.source_url = base_url_for(config)
         self.token = load_token(self.source_url)
+        self._local_auth: tuple[str, str] | None = None
         self.title(f"{BRAND_NAME} — перенос в локальный режим")
         self.geometry("540x330")
         self.resizable(False, False)
@@ -1918,10 +2103,54 @@ class OnlineToLocalWindow(ctk.CTkToplevel):
                 text_color=COLOR_DANGER,
             )
             return
-        self.start_button.configure(state="disabled", text="Переносим…")
-        threading.Thread(target=self._worker, daemon=True).start()
 
-    def _worker(self):
+        local_auth = self._local_auth or local_credentials()
+        while True:
+            if local_auth is None:
+                local_auth = LocalCredentialsWindow(self).show()
+                if local_auth is None:
+                    self.status.configure(
+                        text="Перенос отменён: нужны локальные учётные данные.",
+                        text_color=COLOR_DANGER,
+                    )
+                    return
+            error = self._check_local_auth(local_auth)
+            if error is None:
+                break
+            local_auth = LocalCredentialsWindow(self, error=error).show()
+            if local_auth is None:
+                self.status.configure(
+                    text="Перенос отменён: локальный доступ не подтверждён.",
+                    text_color=COLOR_DANGER,
+                )
+                return
+
+        self._local_auth = local_auth
+        self.status.configure(
+            text="Доступ к локальному серверу подтверждён. Переносим…",
+            text_color=COLOR_MUTED,
+        )
+        self.start_button.configure(state="disabled", text="Переносим…")
+        threading.Thread(
+            target=self._worker, args=(local_auth,), daemon=True
+        ).start()
+
+    @staticmethod
+    def _check_local_auth(auth: tuple[str, str]) -> str | None:
+        """Проверяет Basic-пару до переноса, чтобы не терять время на 401."""
+        try:
+            response = requests.get(
+                f"{LOCAL_URL}/api/auth/me/", auth=auth, timeout=5
+            )
+        except requests.RequestException as exc:
+            return f"Локальный сервер недоступен: {exc}"
+        if response.status_code in (401, 403):
+            return "Локальный сервер отклонил логин или пароль."
+        if response.status_code >= 500:
+            return f"Локальный сервер ответил ошибкой {response.status_code}."
+        return None
+
+    def _worker(self, local_auth: tuple[str, str]):
         try:
             headers = {"Authorization": f"Token {self.token}"}
             verify = _tls_verify()
@@ -1930,12 +2159,7 @@ class OnlineToLocalWindow(ctk.CTkToplevel):
             created = 0
             images = 0
             for index, tea in enumerate(teas, start=1):
-                source_key = tea.get("source_key") or str(
-                    uuid.uuid5(
-                        uuid.NAMESPACE_URL,
-                        f"tealarder:{self.source_url}:{tea['id']}",
-                    )
-                )
+                source_key = transfer_source_key(tea)
                 data = {
                     "source_key": source_key,
                     "name": tea.get("name") or "",
@@ -1953,18 +2177,21 @@ class OnlineToLocalWindow(ctk.CTkToplevel):
                 photo = self._download(tea.get("photo"), verify)
                 if photo is not None:
                     files.append(("photo", ("photo.jpg", photo)))
-                if not tea.get("source_key"):
-                    for image in tea.get("images") or []:
-                        content = self._download(
-                            image.get("image") if isinstance(image, dict) else None,
-                            verify,
-                        )
-                        if content is not None:
-                            files.append(("images", ("gallery.jpg", content)))
+                # Галерею передаём всегда: локальный импорт сохраняет файлы
+                # только при создании записи, поэтому дублей не будет, а у
+                # сорта, созданного на сервере, появятся изображения.
+                for image in tea.get("images") or []:
+                    content = self._download(
+                        image.get("image") if isinstance(image, dict) else None,
+                        verify,
+                    )
+                    if content is not None:
+                        files.append(("images", ("gallery.jpg", content)))
                 response = requests.post(
                     f"{LOCAL_URL}/api/import/local/teas/",
                     data=data,
                     files=files or None,
+                    auth=local_auth,
                     timeout=60,
                 )
                 if response.status_code >= 400:
@@ -2152,50 +2379,337 @@ def _toggle_showcase(app, config: dict, user: dict) -> None:
     )
 
 
-def _change_mode(app, config: dict) -> None:
-    """Подтверждение перед сбросом режима; закрытие окна ничего не меняет."""
-    if not messagebox.askyesno(
-        "Tea Larder",
-        "Сменить режим хранения?\n\n"
-        "Данные не удаляются, но приложение перезапустится и попросит "
-        "выбрать режим заново.",
+class StorageModeWindow(ctk.CTkToplevel):
+    """Один диалог вместо «Сменить режим» и «Перейти в … режим».
+
+    Пользователь выбирает, что сделать с режимом хранения: оставить как есть,
+    перейти в локальный режим, на свой сервер или в облако. Данные текущего
+    режима не удаляются — перенос каталога остаётся отдельным действием.
+    """
+
+    def __init__(self, master, config: dict):
+        super().__init__(master)
+        apply_window_icon(self)
+        self.config = config
+        self.current_mode = config.get("mode") or MODE_LOCAL
+        self.mode_var = tk.StringVar(value="keep")
+        self.result: dict | None = None
+        self.title(f"{BRAND_NAME} — режим хранения")
+        self.geometry("660x660")
+        self.minsize(620, 620)
+        self.resizable(False, True)
+        self.configure(fg_color=COLOR_BG)
+
+        header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, corner_radius=0)
+        header.pack(fill="x")
+        ctk.CTkLabel(
+            header,
+            text="Режим хранения",
+            font=(FONT, 19, "bold"),
+            text_color=COLOR_TEXT,
+        ).pack(anchor="w", padx=26, pady=(20, 4))
+        ctk.CTkLabel(
+            header,
+            text=(
+                f"Сейчас: {mode_title(config)}. Выберите, что сделать с режимом "
+                "хранения. Данные старого режима не удаляются."
+            ),
+            font=(FONT, 10),
+            text_color=COLOR_MUTED,
+            justify="left",
+            wraplength=590,
+        ).pack(anchor="w", padx=26, pady=(0, 16))
+
+        body = ctk.CTkFrame(self, fg_color="transparent")
+        body.pack(fill="both", expand=True, padx=26, pady=16)
+
+        options = (
+            (
+                "keep",
+                "Оставить как есть",
+                f"Текущий режим: {mode_title(config)}. Ничего не менять.",
+            ),
+            (MODE_LOCAL, "Локально", MODE_DESCRIPTIONS[MODE_LOCAL]),
+            (
+                MODE_SELF_HOSTED,
+                "На своём сервере",
+                MODE_DESCRIPTIONS[MODE_SELF_HOSTED],
+            ),
+            (MODE_CLOUD, "Онлайн", MODE_DESCRIPTIONS[MODE_CLOUD]),
+        )
+        for value, title, description in options:
+            card = ctk.CTkFrame(
+                body,
+                fg_color=COLOR_SURFACE,
+                corner_radius=12,
+                border_width=1,
+                border_color=COLOR_BORDER,
+            )
+            card.pack(fill="x", pady=(0, 9))
+            ctk.CTkRadioButton(
+                card,
+                text=title,
+                variable=self.mode_var,
+                value=value,
+                command=self._on_mode_change,
+                font=(FONT, 13, "bold"),
+                text_color=COLOR_TEXT,
+                fg_color=COLOR_ACCENT,
+                hover_color=COLOR_ACCENT_HOVER,
+            ).pack(anchor="w", padx=16, pady=(10, 1))
+            ctk.CTkLabel(
+                card,
+                text=description,
+                font=(FONT, 10),
+                text_color=COLOR_MUTED,
+                justify="left",
+                anchor="w",
+                wraplength=560,
+            ).pack(anchor="w", padx=42, pady=(0, 10))
+
+        self.url_frame = ctk.CTkFrame(body, fg_color="transparent")
+        self.url_frame.pack(fill="x", pady=(2, 0))
+        ctk.CTkLabel(
+            self.url_frame,
+            text="Адрес сервера",
+            font=(FONT, 11, "bold"),
+            text_color=COLOR_TEXT,
+        ).pack(anchor="w")
+        self.url_entry = ctk.CTkEntry(
+            self.url_frame,
+            height=36,
+            corner_radius=8,
+            border_color=COLOR_BORDER,
+            fg_color=COLOR_SURFACE,
+            placeholder_text="https://tea.example.com",
+            font=(FONT, 12),
+        )
+        self.url_entry.pack(fill="x", pady=(4, 0))
+        if self.current_mode == MODE_SELF_HOSTED:
+            self.url_entry.insert(0, base_url_for(config))
+        self.url_frame.pack_forget()
+
+        self.error_label = ctk.CTkLabel(
+            self,
+            text="",
+            text_color=COLOR_DANGER,
+            font=(FONT, 10),
+            justify="left",
+            wraplength=590,
+        )
+        self.error_label.pack(anchor="w", padx=26)
+
+        footer = ctk.CTkFrame(self, fg_color="transparent")
+        footer.pack(fill="x", padx=26, pady=(0, 20))
+        ctk.CTkLabel(
+            footer,
+            text=(
+                "Перенести каталог можно отдельным пунктом меню настроек — "
+                "до или после смены режима."
+            ),
+            font=(FONT, 9),
+            text_color=COLOR_MUTED,
+            justify="left",
+            wraplength=390,
+        ).pack(side="left")
+        ctk.CTkButton(
+            footer,
+            text="Отмена",
+            command=self.destroy,
+            width=96,
+            height=36,
+            corner_radius=18,
+            fg_color=COLOR_SOFT,
+            hover_color=COLOR_BORDER,
+            text_color=COLOR_TEXT,
+            font=(FONT, 11),
+        ).pack(side="right", padx=(8, 0))
+        ctk.CTkButton(
+            footer,
+            text="Применить",
+            command=self._apply,
+            width=132,
+            height=36,
+            corner_radius=18,
+            fg_color=COLOR_ACCENT,
+            hover_color=COLOR_ACCENT_HOVER,
+            font=(FONT, 11, "bold"),
+        ).pack(side="right")
+
+        self.transient(master)
+        self.grab_set()
+        self.after(100, self._focus)
+
+    def _focus(self) -> None:
+        try:
+            self.lift()
+            self.focus_force()
+        except tk.TclError:
+            pass
+
+    def _on_mode_change(self) -> None:
+        if self.mode_var.get() == MODE_SELF_HOSTED:
+            self.url_frame.pack(fill="x", pady=(2, 0))
+        else:
+            self.url_frame.pack_forget()
+        self.error_label.configure(text="")
+
+    def _apply(self) -> None:
+        choice = self.mode_var.get()
+        if choice == "keep":
+            self.destroy()
+            return
+
+        if choice == self.current_mode:
+            if choice == MODE_SELF_HOSTED:
+                target = self.url_entry.get().strip().rstrip("/")
+                if target != base_url_for(self.config):
+                    if not target.startswith(("http://", "https://")):
+                        self.error_label.configure(
+                            text="Адрес должен начинаться с http:// или https://"
+                        )
+                        return
+                    self._login_and_switch(target, MODE_SELF_HOSTED)
+                    return
+            self.destroy()
+            return
+
+        if choice == MODE_LOCAL:
+            if not messagebox.askyesno(
+                "Tea Larder",
+                "Переключиться в локальный режим?\n\n"
+                "Данные на сервере останутся, приложение перезапустится.",
+                parent=self,
+            ):
+                return
+            save_config(
+                {**self.config, "mode": MODE_LOCAL, "base_url": LOCAL_URL}
+            )
+            self.destroy()
+            _restart(self.master)
+            return
+
+        if choice == MODE_SELF_HOSTED:
+            target = self.url_entry.get().strip().rstrip("/")
+            if not target.startswith(("http://", "https://")):
+                self.error_label.configure(
+                    text="Адрес должен начинаться с http:// или https://"
+                )
+                return
+            self._login_and_switch(target, MODE_SELF_HOSTED)
+            return
+
+        self._login_and_switch(CLOUD_URL, MODE_CLOUD)
+
+    def _login_and_switch(self, target: str, mode: str) -> None:
+        if (
+            mode == self.current_mode
+            and target == base_url_for(self.config)
+        ):
+            self.destroy()
+            return
+        dialog = AuthWindow(
+            self,
+            AuthClient(target),
+            allow_skip=False,
+            mode=mode,
+        )
+        result = dialog.show()
+        if not result or not result.get("token"):
+            return
+        save_token(target, result["token"])
+        self.config.update(
+            {
+                "mode": mode,
+                "base_url": target,
+                "email": (result.get("user") or {}).get("email"),
+            }
+        )
+        save_config(self.config)
+        self.destroy()
+        _restart(self.master)
+
+
+def _show_about(app, config: dict) -> None:
+    messagebox.showinfo(
+        f"{BRAND_NAME} — о программе",
+        f"{BRAND_NAME}\n"
+        f"Версия {app_version()}\n\n"
+        f"Режим хранения: {mode_title(config)}\n"
+        f"Адрес: {base_url_for(config)}\n\n"
+        "Данные: %LOCALAPPDATA%\\TeaLarder\n"
+        "Настройки: %APPDATA%\\TeaLarder\\config.json\n\n"
+        f"GitHub: {GITHUB_URL}\n"
+        f"Boosty: {BOOSTY_URL}",
         parent=app,
-    ):
-        return
-    save_config({**config, "mode": None})
-    _restart(app)
+    )
+
+
+def _popup_menu(menu: tk.Menu, button) -> None:
+    try:
+        menu.tk_popup(
+            button.winfo_rootx(),
+            button.winfo_rooty() + button.winfo_height(),
+        )
+    finally:
+        menu.grab_release()
+
+
+def show_settings_menu(app, button, config: dict) -> None:
+    """Меню шестерёнки: только системные настройки и режим хранения."""
+    menu = tk.Menu(app, tearoff=0)
+    menu.add_command(
+        label=f"Режим: {mode_title(config)}",
+        state="disabled",
+    )
+    menu.add_command(
+        label="Режим хранения…",
+        command=lambda: StorageModeWindow(app, config),
+    )
+    menu.add_separator()
+
+    mode = config.get("mode") or MODE_LOCAL
+    if mode == MODE_LOCAL:
+        menu.add_command(
+            label="Перенести данные на сервер…",
+            command=lambda: TransferWindow(app, config),
+        )
+    elif load_token(base_url_for(config)):
+        menu.add_command(
+            label="Перенести данные на этот компьютер…",
+            command=lambda: OnlineToLocalWindow(app, config),
+        )
+    menu.add_separator()
+    menu.add_command(
+        label="О программе",
+        command=lambda: _show_about(app, config),
+    )
+    _popup_menu(menu, button)
 
 
 def show_account_menu(app, button, config: dict, user: dict | None) -> None:
+    """Меню аватара: всё, что относится к аккаунту, без смены режима."""
     menu = tk.Menu(app, tearoff=0)
-    if config.get("mode") == MODE_LOCAL:
-        menu.add_command(label="Локальный режим", state="disabled")
+    mode = config.get("mode") or MODE_LOCAL
+
+    if mode == MODE_LOCAL:
+        menu.add_command(
+            label="Локальный режим — без аккаунта",
+            state="disabled",
+        )
         menu.add_separator()
         menu.add_command(
             label="Войти в онлайн-аккаунт…",
             command=lambda: _login_online(app, config),
         )
-        menu.add_command(
-            label="Перенести данные на сервер…",
-            command=lambda: TransferWindow(app, config),
-        )
-        menu.add_separator()
-        menu.add_command(
-            label="Сменить режим…",
-            command=lambda: _change_mode(app, config),
-        )
-        try:
-            menu.tk_popup(
-                button.winfo_rootx(),
-                button.winfo_rooty() + button.winfo_height(),
-            )
-        finally:
-            menu.grab_release()
+        _popup_menu(menu, button)
         return
 
     if user:
-        label = user.get("display_name") or user.get("email") or "Аккаунт"
-        menu.add_command(label=label, state="disabled")
+        menu.add_command(label=account_display_name(user), state="disabled")
+        email = user.get("email")
+        if email and email != account_display_name(user):
+            menu.add_command(label=email, state="disabled")
         public_id = user.get("public_id")
         if public_id:
             link = f"{base_url_for(config)}/u/{public_id}/"
@@ -2220,11 +2734,6 @@ def show_account_menu(app, button, config: dict, user: dict | None) -> None:
             label="Настройки аккаунта…",
             command=lambda: SettingsWindow(app, config, user),
         )
-        if config.get("mode") in (MODE_CLOUD, MODE_SELF_HOSTED):
-            menu.add_command(
-                label="Перенести в локальный режим…",
-                command=lambda: OnlineToLocalWindow(app, config),
-            )
         menu.add_command(
             label="Выйти",
             command=lambda: (
@@ -2237,25 +2746,7 @@ def show_account_menu(app, button, config: dict, user: dict | None) -> None:
             label="Войти или создать аккаунт",
             command=lambda: _login_from_menu(app, config),
         )
-    menu.add_separator()
-    if config.get("mode") == MODE_LOCAL:
-        menu.add_command(
-            label="Войти в онлайн-аккаунт…",
-            command=lambda: _login_online(app, config),
-        )
-        menu.add_command(
-            label="Перенести данные на сервер…",
-            command=lambda: TransferWindow(app, config),
-        )
-        menu.add_separator()
-    menu.add_command(
-        label="Сменить режим…",
-        command=lambda: _change_mode(app, config),
-    )
-    try:
-        menu.tk_popup(button.winfo_rootx(), button.winfo_rooty() + button.winfo_height())
-    finally:
-        menu.grab_release()
+    _popup_menu(menu, button)
 
 
 # ---------------------------------------------------------------------------

@@ -12,9 +12,12 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from Catalog.auth import (
+    _hotp,
     generate_recovery_codes,
     sign_payload,
     totp_now,
+    totp_uri,
+    unsign_payload,
 )
 
 User = get_user_model()
@@ -420,6 +423,62 @@ class AuthApiTests(APITestCase):
         user = User.objects.get(email="google@example.com")
         self.assertIsNotNone(user.profile.email_verified_at)
         self.assertFalse(user.has_usable_password())
+
+    @override_settings(
+        GOOGLE_WEB_CLIENT_ID="test-web-client",
+        GOOGLE_WEB_CLIENT_SECRET="test-web-secret",
+        GOOGLE_REDIRECT_URI="http://testserver/accounts/google/callback/",
+    )
+    def test_google_start_sanitizes_external_next(self):
+        start = self.client.get(
+            "/api/auth/google/",
+            {"format": "json", "next": "https://evil.example/phish"},
+        )
+        self.assertEqual(start.status_code, 200)
+        state = parse_qs(urlparse(start.data["url"]).query)["state"][0]
+        payload = unsign_payload(state)
+        self.assertEqual(payload["next"], "")
+
+    @override_settings(
+        GOOGLE_WEB_CLIENT_ID="test-web-client",
+        GOOGLE_WEB_CLIENT_SECRET="test-web-secret",
+        GOOGLE_REDIRECT_URI="http://testserver/accounts/google/callback/",
+    )
+    def test_google_callback_rejects_external_next(self):
+        token_response = Mock()
+        token_response.raise_for_status = Mock()
+        token_response.json = Mock(return_value={"access_token": "access"})
+        info_response = Mock()
+        info_response.raise_for_status = Mock()
+        info_response.json = Mock(
+            return_value={
+                "email": "redirect@example.com",
+                "email_verified": True,
+            }
+        )
+        # Подписанный state со старым/вредоносным next: callback обязан
+        # повторно проверить адрес и увести на витрину, а не на evil.example.
+        state = sign_payload({"next": "https://evil.example/phish", "format": ""})
+
+        with patch(
+            "Catalog.auth_api.requests.post", return_value=token_response
+        ), patch("Catalog.auth_api.requests.get", return_value=info_response):
+            response = self.client.get(
+                "/api/auth/google/callback/",
+                {"code": "abc", "state": state},
+            )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertNotIn("evil.example", response["Location"])
+        self.assertTrue(response["Location"].startswith("/u/"))
+
+    def test_totp_uses_sha256(self):
+        # RFC 6238, SHA-256, T=59 (counter=1), secret «12345678901234567890».
+        secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+        self.assertEqual(_hotp(secret, 1), "247374")
+        uri = totp_uri(secret, "owner@example.com")
+        self.assertIn("algorithm=SHA256", uri)
+        self.assertNotIn("algorithm=SHA1", uri)
 
     def test_google_callback_rejects_unverified_email(self):
         token_response = Mock()
