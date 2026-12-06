@@ -772,9 +772,11 @@ class ImportLocalTeaView(APIView):
         serializer.is_valid(raise_exception=True)
         values = dict(serializer.validated_data)
         source_key = values.pop("source_key")
-        tea = Tea.objects.filter(
-            owner__isnull=True, source_key=source_key
-        ).first()
+        # Ключ — общий идентификатор записи в локальной базе и на сервере.
+        # Не ограничиваем поиск owner__isnull: в локальном режиме сорта часто
+        # принадлежат локальному пользователю, и старая проверка создавала
+        # второй экземпляр при переносе с сервера (issue #40).
+        tea = Tea.objects.filter(source_key=source_key).order_by("id").first()
         created = tea is None
         if tea is None:
             tea = Tea.objects.create(owner=None, source_key=source_key, **values)

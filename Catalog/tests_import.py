@@ -157,6 +157,38 @@ class LocalImportTests(APITestCase):
         self.assertFalse(again.data["created"])
         self.assertEqual(Tea.objects.count(), 1)
 
+    @override_settings(DEPLOYMENT_MODE="local")
+    def test_local_import_matches_owned_tea_by_source_key(self):
+        source_key = uuid.uuid4()
+        local_tea = Tea.objects.create(
+            owner=self.local_user,
+            source_key=source_key,
+            name="Мой локальный сорт",
+            place_of_purchase="Дом",
+            tea_type="red",
+        )
+        payload = dict(self.payload, source_key=str(source_key))
+
+        response = self.client.post(
+            "/api/import/local/teas/", payload, format="multipart"
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(response.data["created"])
+        self.assertEqual(response.data["id"], local_tea.pk)
+        self.assertEqual(Tea.objects.count(), 1)
+
+    @override_settings(DEPLOYMENT_MODE="local")
+    def test_new_tea_gets_source_key_for_transfer(self):
+        tea = Tea.objects.create(
+            name="Новый локальный сорт",
+            place_of_purchase="Дом",
+            tea_type="green",
+        )
+        self.assertIsNotNone(tea.source_key)
+        tea.refresh_from_db()
+        self.assertIsNotNone(tea.source_key)
+
     @override_settings(DEPLOYMENT_MODE="cloud")
     def test_local_import_is_forbidden_in_cloud(self):
         response = self.client.post(

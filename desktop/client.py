@@ -129,7 +129,7 @@ def app_version() -> str:
         )
         return (root / "VERSION").read_text(encoding="utf-8").strip()
     except OSError:
-        return "1.0.2alpha"
+        return "1.0.2beta"
 
 
 def account_display_name(user: dict | None) -> str:
@@ -251,6 +251,20 @@ def local_credentials() -> tuple[str, str] | None:
     if username and password:
         return username, password
     return None
+
+
+def transfer_source_key(tea: dict) -> str:
+    """Стабильный ключ сорта для переноса.
+
+    Сервер и локальная база хранят его в ``source_key``. Если старая
+    инсталляция ещё не отдала ключ, fallback считается от id, а не от URL:
+    порт встроенного сервера меняется при каждом запуске, и прежний ключ
+    создавал дубль при каждом переносе (issue #40).
+    """
+    existing = tea.get("source_key")
+    if existing:
+        return str(existing)
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"tealarder:local:{tea['id']}"))
 
 
 def save_token(base_url: str, token: str) -> None:
@@ -1756,12 +1770,7 @@ class TransferWindow(ctk.CTkToplevel):
             created = 0
             images = 0
             for index, tea in enumerate(teas, start=1):
-                source_key = tea.get("source_key") or str(
-                    uuid.uuid5(
-                        uuid.NAMESPACE_URL,
-                        f"tealarder:{self.local_url}:{tea['id']}",
-                    )
-                )
+                source_key = transfer_source_key(tea)
                 payload = {
                     "source_key": source_key,
                     "name": tea.get("name") or "",
@@ -2150,12 +2159,7 @@ class OnlineToLocalWindow(ctk.CTkToplevel):
             created = 0
             images = 0
             for index, tea in enumerate(teas, start=1):
-                source_key = tea.get("source_key") or str(
-                    uuid.uuid5(
-                        uuid.NAMESPACE_URL,
-                        f"tealarder:{self.source_url}:{tea['id']}",
-                    )
-                )
+                source_key = transfer_source_key(tea)
                 data = {
                     "source_key": source_key,
                     "name": tea.get("name") or "",
@@ -2173,14 +2177,16 @@ class OnlineToLocalWindow(ctk.CTkToplevel):
                 photo = self._download(tea.get("photo"), verify)
                 if photo is not None:
                     files.append(("photo", ("photo.jpg", photo)))
-                if not tea.get("source_key"):
-                    for image in tea.get("images") or []:
-                        content = self._download(
-                            image.get("image") if isinstance(image, dict) else None,
-                            verify,
-                        )
-                        if content is not None:
-                            files.append(("images", ("gallery.jpg", content)))
+                # Галерею передаём всегда: локальный импорт сохраняет файлы
+                # только при создании записи, поэтому дублей не будет, а у
+                # сорта, созданного на сервере, появятся изображения.
+                for image in tea.get("images") or []:
+                    content = self._download(
+                        image.get("image") if isinstance(image, dict) else None,
+                        verify,
+                    )
+                    if content is not None:
+                        files.append(("images", ("gallery.jpg", content)))
                 response = requests.post(
                     f"{LOCAL_URL}/api/import/local/teas/",
                     data=data,

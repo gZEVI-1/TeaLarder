@@ -288,6 +288,25 @@ class LocalCredentialsValidationTests(TestCase):
             )
 
 
+class TransferSourceKeyTests(TestCase):
+    def test_existing_source_key_is_used(self):
+        from desktop.client import transfer_source_key
+
+        key = "3f2504e0-4f89-11d3-9a0c-0305e82c3301"
+        self.assertEqual(
+            transfer_source_key({"id": 1, "source_key": key}), key
+        )
+
+    def test_fallback_key_is_stable_and_id_based(self):
+        from desktop.client import transfer_source_key
+
+        first = transfer_source_key({"id": 42})
+        second = transfer_source_key({"id": 42})
+        other = transfer_source_key({"id": 43})
+        self.assertEqual(first, second)
+        self.assertNotEqual(first, other)
+
+
 class SecuritySettingsTests(TestCase):
     def test_cookie_samesite_and_referrer_are_explicit(self):
         self.assertEqual(settings.SESSION_COOKIE_SAMESITE, "Lax")
