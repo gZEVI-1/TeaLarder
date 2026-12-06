@@ -201,7 +201,7 @@
               {% endif %}
                 <div class="tea-card-media{% if not tea.availability %} is-unavailable{% endif %}">
                   {% if tea.photo %}
-                    <img src="{{ tea.photo.url }}" alt="{{ tea.name }}"
+                    <img src="{{ tea.photo_thumb_url }}" alt="{{ tea.name }}"
                          loading="lazy" width="400" height="300">
                   {% else %}
                     {% stock_photo as stock_src %}

@@ -4,7 +4,7 @@ from django import forms
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.db.models import Count, F, Q
-from django.http import Http404
+from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.templatetags.static import static
 from django.urls import reverse
@@ -15,6 +15,8 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticatedOrReadOnly
 
+from PIL import Image
+
 from shared.groups import (
     GROUP_LABELS,
     GROUP_TYPES,
@@ -23,6 +25,7 @@ from shared.groups import (
 )
 
 from .forms import TeaUploadForm
+from .images import thumb_bytes
 from .models import REGIONS, TEA_TYPES, Profile, Tea, TeaImage
 from .serializers import TeaImageSerializer, TeaSerializer
 from .throttles import WriteRateThrottle
@@ -37,17 +40,18 @@ from datetime import timedelta
 # ---------------------------------------------------------------------------
 # Базовая сортировка «в наличии — впереди» не показывается и не подписывается:
 # она всегда применяется до критериев пользователя. В критериях оставлены
-# только цена, оценка и свежесть (updated_at); на сайте поле называется
-# «Свежесть». Наличие — отдельный фильтр-тумблер, тип/регион/год — фильтры.
+# только цена, оценка и свежесть (created_at); на сайте поле называется
+# «Свежесть». Свежесть — дата добавления сорта, а не дата последнего
+# редактирования: правка карточки не должна поднимать её в начало.
 #
 # (ключ, подпись, иконка, направление по умолчанию)
 SORT_OPTIONS = (
-    ("updated_at", "Свежесть", "refresh", "desc"),
+    ("created_at", "Свежесть", "refresh", "desc"),
     ("price", "Цена", "tag", "asc"),
     ("mark", "Оценка", "star", "desc"),
 )
 
-DEFAULT_SORT = ("updated_at", "desc")
+DEFAULT_SORT = ("created_at", "desc")
 MAX_SORTS = 3
 SORT_DEFAULTS = {
     key: direction for key, _label, _icon, direction in SORT_OPTIONS
@@ -62,7 +66,7 @@ SORT_ICONS = {
 # Выражение для каждого поля. nulls_last=True прячет пустые значения вниз
 # при любом направлении.
 SORT_EXPRESSIONS = {
-    "updated_at": F("updated_at"),
+    "created_at": F("created_at"),
     "price": F("price"),
     "mark": F("mark"),
 }
@@ -580,6 +584,35 @@ def _is_catalog_owner(user, public_profile=None):
     if public_profile is None:
         return True
     return user == public_profile.user
+
+
+def _thumb_tea_or_404(request, pk):
+    """Сорт, чьё превью можно показать этому пользователю."""
+    tea = get_object_or_404(
+        Tea.objects.select_related("owner__profile"), pk=pk
+    )
+    if _visible_teas(request.user).filter(pk=tea.pk).exists():
+        return tea
+    owner = tea.owner
+    profile = getattr(owner, "profile", None) if owner else None
+    if owner and owner.is_active and profile and profile.showcase_enabled:
+        return tea
+    raise Http404("Фото недоступно.")
+
+
+def tea_photo_thumb_view(request, pk):
+    """Лёгкое превью для сетки каталога; в карточке — полноразмерное фото."""
+    tea = _thumb_tea_or_404(request, pk)
+    if not tea.photo:
+        raise Http404("У сорта нет фото.")
+    try:
+        data = thumb_bytes(tea, settings.MEDIA_ROOT)
+    except (OSError, ValueError, Image.DecompressionBombError):
+        raise Http404("Фото повреждено.")
+    response = HttpResponse(data, content_type="image/jpeg")
+    response["Cache-Control"] = "public, max-age=86400"
+    response["Content-Length"] = str(len(data))
+    return response
 
 
 def _catalog_context(

@@ -1873,7 +1873,7 @@ class TeaTableApp(ctk.CTk):
 
     def _row_thumb(self, tea: dict) -> ImageTk.PhotoImage | None:
         """Миниатюра строки: стоковая сцена сразу, своё фото — по готовности."""
-        url = media_url(tea.get("photo"))
+        url = media_url(tea.get("photo_thumb")) or media_url(tea.get("photo"))
         if url:
             cached = self._thumbs.get(url)
             if cached is not None:

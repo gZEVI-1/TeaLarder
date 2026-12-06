@@ -97,7 +97,7 @@ LOGO_SIZE = 42
 
 CARD_MIN_WIDTH = 210
 CARD_GAP = 14
-PAGE_SIZE = 12
+PAGE_SIZE = 18
 
 # Ширина карточки квантуется шагом: при ресайзе окна кэш картинок
 # (ключ = точные пиксели) переиспользуется вместо пересчёта каждого фото.
@@ -133,12 +133,12 @@ LOGGER = logging.getLogger("desktop_admin")
 _MISSING = object()
 
 # Боковая панель сортировки: поле, подпись, иконка, по убыванию по умолчанию.
-# Оставлены только цена, оценка и дата обновления. Наличие — отдельный
+# Оставлены только цена, оценка и свежесть (дата создания). Наличие — отдельный
 # тумблер, тип/регион/год — фильтры-выпадающие списки. Базовая сортировка
 # «в наличии — впереди» не показывается и не подписывается.
 # (ключ, подпись, иконка, по убыванию по умолчанию)
 SORT_OPTIONS = (
-    ("updated_at", "Дата обновления", "refresh", True),
+    ("created_at", "Свежесть", "refresh", True),
     ("price", "Цена", "tag", False),
     ("mark", "Оценка", "star", True),
 )
@@ -147,7 +147,7 @@ SORT_ICONS = {key: icon for key, _label, icon, _reverse in SORT_OPTIONS}
 SORT_DEFAULTS = {
     key: reverse for key, _label, _icon, reverse in SORT_OPTIONS
 }
-DEFAULT_SORTS = (("updated_at", True),)
+DEFAULT_SORTS = (("created_at", True),)
 MAX_SORTS = 3
 SIDEBAR_WIDTH = 246
 
@@ -1464,7 +1464,7 @@ class TeaAdminApp(ctk.CTk):
         if first:
             # Первая страница показывается сразу. Дальше сетку не трогаем до
             # конца загрузки: каждый батч менял сортировку, и каждые 250 мс
-            # заново строились те же 12 карточек. На 2000 сортов это давало
+            # заново строились те же 18 карточек. На 2000 сортов это давало
             # десятки полных перерисовок и те самые «лагает и полосит».
             self._schedule_render()
 
@@ -1961,8 +1961,8 @@ class TeaAdminApp(ctk.CTk):
 
     def _sort_value(self, tea: dict, column: str):
         """Значение поля для сортировки; None — «пусто», такие записи внизу."""
-        if column == "updated_at":
-            return parse_datetime(tea.get("updated_at"))
+        if column == "created_at":
+            return parse_datetime(tea.get("created_at"))
         if column == "price":
             return to_number(tea.get("price"))
         if column == "mark":
@@ -2532,7 +2532,8 @@ class TeaAdminApp(ctk.CTk):
                 add="+",
             )
 
-        url = media_url(tea.get("photo"))
+        # Сетка каталога грузит лёгкое превью; полное фото — только в карточке.
+        url = media_url(tea.get("photo_thumb")) or media_url(tea.get("photo"))
         parts = {
             "tea": tea,
             "photo_canvas": photo_canvas,

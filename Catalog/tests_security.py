@@ -346,3 +346,16 @@ class SecuritySettingsTests(TestCase):
                 self.assertIsNot(tls_verify(), False)
             finally:
                 tls._CACHE = None
+
+
+class DesktopCatalogSettingsTests(TestCase):
+    def test_showcase_page_size_is_18(self):
+        from desktop.showcase import PAGE_SIZE
+
+        self.assertEqual(PAGE_SIZE, 18)
+
+    def test_showcase_freshness_uses_created_at(self):
+        from desktop.showcase import DEFAULT_SORTS, SORT_OPTIONS
+
+        self.assertEqual(DEFAULT_SORTS, (("created_at", True),))
+        self.assertEqual(SORT_OPTIONS[0][0], "created_at")

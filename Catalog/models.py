@@ -131,6 +131,15 @@ class Tea(models.Model):
     def is_available(self):
         return self.availability
 
+    @property
+    def photo_thumb_url(self) -> str:
+        """URL лёгкого превью для сетки каталога (полное фото — в карточке)."""
+        if not self.photo:
+            return ""
+        from django.urls import reverse
+
+        return reverse("tea-photo-thumb", args=[self.pk])
+
     def get_created_at(self):
         return self.created_at
     # def make_available(self):

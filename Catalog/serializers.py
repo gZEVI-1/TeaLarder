@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.urls import reverse
 from rest_framework import serializers
 
 from .models import Tea, TeaImage
@@ -46,11 +47,20 @@ class TeaImageSerializer(serializers.ModelSerializer):
 class TeaSerializer(serializers.ModelSerializer):
     # allow_null=True разрешает очистить фото через PATCH {"photo": null}.
     photo = serializers.ImageField(use_url=True, required=False, allow_null=True)
+    # Лёгкое превью для сетки каталога; detail-карточка берёт полный photo.
+    photo_thumb = serializers.SerializerMethodField()
     # auto_now_add делает поле нередактируемым, поэтому объявляем явно:
     # без этого действия «дата создания» из десктопной админки не доедут.
     created_at = serializers.DateTimeField(required=False, allow_null=True)
     source_key = serializers.UUIDField(read_only=True)
     images = TeaImageSerializer(many=True, read_only=True)
+
+    def get_photo_thumb(self, obj):
+        if not obj.photo:
+            return None
+        url = reverse("tea-photo-thumb", args=[obj.pk])
+        request = self.context.get("request")
+        return request.build_absolute_uri(url) if request else url
 
     def validate_photo(self, photo):
         if photo in (None, ""):
@@ -75,6 +85,7 @@ class TeaSerializer(serializers.ModelSerializer):
             'year_of_harvest',
             'place_of_harvest',
             'photo',
+            'photo_thumb',
             'created_at',
             'updated_at',
             'images',
