@@ -63,6 +63,36 @@ class ImportApiTests(APITestCase):
         tea = Tea.objects.get(pk=first.data["id"])
         self.assertEqual(tea.source_key, uuid.UUID(self.source_key))
 
+    def test_import_matches_existing_by_content_with_new_key(self):
+        self.client.force_authenticate(self.owner)
+        old_key = uuid.uuid4()
+        existing = Tea.objects.create(
+            owner=self.owner,
+            source_key=old_key,
+            name="Импортированный",
+            place_of_purchase="Магазин",
+            description="Описание",
+            tea_type="green",
+            availability=True,
+            price="12.50",
+            mark="9.0",
+            year_of_harvest=2024,
+            place_of_harvest="Fujian",
+        )
+        new_key = str(uuid.uuid4())
+        payload = dict(self.payload, source_key=new_key)
+
+        response = self.client.post(
+            "/api/import/teas/", payload, format="json"
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(response.data["created"])
+        self.assertEqual(response.data["id"], existing.pk)
+        existing.refresh_from_db()
+        self.assertEqual(existing.source_key, uuid.UUID(new_key))
+        self.assertEqual(Tea.objects.filter(owner=self.owner).count(), 1)
+
     def test_import_requires_source_key(self):
         self.client.force_authenticate(self.owner)
         payload = dict(self.payload)
@@ -121,6 +151,23 @@ class LocalImportTests(APITestCase):
         "place_of_harvest": "Fujian",
     }
 
+    def setUp(self):
+        # Локальный импорт больше не анонимный: он создаёт записи и файлы,
+        # поэтому требует Basic/Token-аутентификации локального пользователя.
+        self.local_user = User.objects.create_user(
+            username="local", email="local@example.com", password="secret"
+        )
+        self.client.force_authenticate(self.local_user)
+
+    @override_settings(DEPLOYMENT_MODE="local")
+    def test_local_import_requires_authentication(self):
+        self.client.force_authenticate(None)
+        response = self.client.post(
+            "/api/import/local/teas/", self.payload, format="multipart"
+        )
+        self.assertIn(response.status_code, (401, 403))
+        self.assertEqual(Tea.objects.count(), 0)
+
     @override_settings(DEPLOYMENT_MODE="local")
     def test_local_import_creates_unowned_tea_with_photo(self):
         data = dict(self.payload)
@@ -139,6 +186,68 @@ class LocalImportTests(APITestCase):
         self.assertEqual(again.status_code, 200)
         self.assertFalse(again.data["created"])
         self.assertEqual(Tea.objects.count(), 1)
+
+    @override_settings(DEPLOYMENT_MODE="local")
+    def test_local_import_matches_owned_tea_by_source_key(self):
+        source_key = uuid.uuid4()
+        local_tea = Tea.objects.create(
+            owner=self.local_user,
+            source_key=source_key,
+            name="Мой локальный сорт",
+            place_of_purchase="Дом",
+            tea_type="red",
+        )
+        payload = dict(self.payload, source_key=str(source_key))
+
+        response = self.client.post(
+            "/api/import/local/teas/", payload, format="multipart"
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(response.data["created"])
+        self.assertEqual(response.data["id"], local_tea.pk)
+        self.assertEqual(Tea.objects.count(), 1)
+
+    @override_settings(DEPLOYMENT_MODE="local")
+    def test_local_import_matches_existing_by_content_with_new_key(self):
+        old_key = uuid.uuid4()
+        existing = Tea.objects.create(
+            owner=self.local_user,
+            source_key=old_key,
+            name="Из облака",
+            place_of_purchase="Магазин",
+            description="Описание",
+            tea_type="green",
+            availability=True,
+            price="10.00",
+            mark="8.0",
+            year_of_harvest=2024,
+            place_of_harvest="Fujian",
+        )
+        new_key = str(uuid.uuid4())
+        payload = dict(self.payload, source_key=new_key)
+
+        response = self.client.post(
+            "/api/import/local/teas/", payload, format="multipart"
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(response.data["created"])
+        self.assertEqual(response.data["id"], existing.pk)
+        existing.refresh_from_db()
+        self.assertEqual(existing.source_key, uuid.UUID(new_key))
+        self.assertEqual(Tea.objects.count(), 1)
+
+    @override_settings(DEPLOYMENT_MODE="local")
+    def test_new_tea_gets_source_key_for_transfer(self):
+        tea = Tea.objects.create(
+            name="Новый локальный сорт",
+            place_of_purchase="Дом",
+            tea_type="green",
+        )
+        self.assertIsNotNone(tea.source_key)
+        tea.refresh_from_db()
+        self.assertIsNotNone(tea.source_key)
 
     @override_settings(DEPLOYMENT_MODE="cloud")
     def test_local_import_is_forbidden_in_cloud(self):

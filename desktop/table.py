@@ -40,6 +40,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+from functools import cmp_to_key
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -72,6 +73,7 @@ from shared.brand import (
     logo_image,
 )
 from shared.format import format_mark, format_price
+from desktop.widgets import MultiSelectDropdown
 
 APP_TITLE = f"{BRAND_NAME} · администрирование"
 
@@ -154,6 +156,15 @@ VISIBLE_COLUMNS = tuple(
     column for column in COLUMNS if column[0] != "photo"
 )
 
+# Сортировка по приоритетам (issue #32): заголовки колонок нумеруют
+# критерии. Больше трёх критериев держать в таблице неудобно.
+DEFAULT_SORTS = (("created_at", True),)
+MAX_SORTS = 3
+# Для дат и счётчиков по умолчанию сначала «больше» — свежие и полные.
+DEFAULT_SORT_REVERSE = frozenset(
+    ("created_at", "updated_at", "availability", "photo", "images")
+)
+
 # Миниатюра в строке: своё фото сорта или стоковая сцена его типа чая.
 THUMB_SIZE = (66, 40)
 THUMB_RADIUS = 7
@@ -170,6 +181,15 @@ FILTER_FACETS = (
     ("place_of_purchase", "Место покупки"),
     ("name", "Название"),
 )
+FILTER_PLACEHOLDERS = {
+    "availability": "Все",
+    "preset": "Все",
+    "tea_type": "Все типы",
+    "place_of_harvest": "Все регионы",
+    "year_of_harvest": "Все годы",
+    "place_of_purchase": "Все места",
+    "name": "Все названия",
+}
 PRESET_OPTIONS = (
     ("new", "Новинки"),
     ("old", "Старые"),
@@ -506,17 +526,19 @@ class TeaTableApp(ctk.CTk):
         self._old_before = datetime.now(timezone.utc) - timedelta(days=90)
 
         # Состояние представления
-        self._filters: dict[str, str] = {
-            key: "" for key, _label in FILTER_FACETS
+        self._filters: dict[str, set[str]] = {
+            key: set() for key, _label in FILTER_FACETS
         }
-        self._filter_labels: dict[str, dict[str, str]] = {}
-        self._filter_combos: dict[str, ctk.CTkComboBox] = {}
+        self._filter_combos: dict[str, MultiSelectDropdown] = {}
         self._filter_open = True
         self._active_query = ""
         self._page = 1
         self._page_size = DEFAULT_PAGE_SIZE
-        self._sort_column = "created_at"
-        self._sort_reverse = True
+        # Сортировка по приоритетам: первый критерий — главный. Клик по
+        # заголовку задаёт один критерий, Shift+клик добавляет следующий.
+        self._sorts: list[tuple[str, bool]] = [("created_at", True)]
+        self._heading_press_region = ""
+        self._heading_press_column = ""
         self._checked_ids: set[int] = set()
         self._focused_id: int | None = None
 
@@ -600,6 +622,9 @@ class TeaTableApp(ctk.CTk):
                 font=(FONT, 16, "bold"),
             )
         logo.grid(row=0, column=0, rowspan=2, padx=(0, 10))
+        # Клик по логотипу открывает публичный сайт (issue #30).
+        logo.configure(cursor="hand2")
+        logo.bind("<Button-1>", lambda _event: self._open_site())
 
         ctk.CTkLabel(
             brand,
@@ -692,14 +717,6 @@ class TeaTableApp(ctk.CTk):
         )
         self.refresh_button.grid(row=0, column=6, padx=(0, 8), pady=14)
 
-        self.account_button = self._header_button(
-            header,
-            self._account_label(),
-            self._open_account_menu,
-            width=140,
-        )
-        self.account_button.grid(row=0, column=7, padx=(0, 8), pady=14)
-
         self.nav_button = self._header_button(
             header,
             "Витрина",
@@ -707,7 +724,39 @@ class TeaTableApp(ctk.CTk):
             width=100,
             icon="grid",
         )
-        self.nav_button.grid(row=0, column=8, padx=(0, 20), pady=14)
+        self.nav_button.grid(row=0, column=7, padx=(0, 8), pady=14)
+
+        # Шестерёнка — между переключением вида и аккаунтом (issue #34).
+        self.settings_button = ctk.CTkButton(
+            header,
+            text="",
+            image=ctk_icon("gear", 18, COLOR_TEXT),
+            command=self._open_settings_menu,
+            width=38,
+            height=38,
+            corner_radius=19,
+            fg_color=COLOR_CHIP,
+            hover_color=COLOR_CHIP_HOVER,
+            text_color=COLOR_TEXT,
+        )
+        self.settings_button.grid(row=0, column=8, padx=(0, 8), pady=14)
+
+        # Аватар аккаунта — крайняя правая кнопка. В локальном режиме
+        # показывает «Л» и открывает меню без аккаунта.
+        self.account_button = ctk.CTkButton(
+            header,
+            text=self._account_label(),
+            command=self._open_account_menu,
+            width=38,
+            height=38,
+            corner_radius=19,
+            fg_color=COLOR_CHIP,
+            hover_color=COLOR_CHIP_HOVER,
+            text_color=COLOR_TEXT,
+            font=(FONT, 13, "bold"),
+        )
+        self.account_button.grid(row=0, column=9, padx=(0, 20), pady=14)
+        self._refresh_account_button()
 
         self.create_button.configure(
             state="disabled" if self._read_only else "normal"
@@ -751,7 +800,30 @@ class TeaTableApp(ctk.CTk):
         )
 
     def _account_label(self) -> str:
-        return "Настройки"
+        from desktop.client import MODE_LOCAL, account_avatar_text
+
+        mode = self.client_config.get("mode") or MODE_LOCAL
+        return account_avatar_text(self.account, local=mode == MODE_LOCAL)
+
+    def _refresh_account_button(self) -> None:
+        button = getattr(self, "account_button", None)
+        if button is None:
+            return
+        try:
+            button.configure(text=self._account_label())
+        except tk.TclError:
+            pass
+
+    def _open_settings_menu(self) -> None:
+        from desktop.client import show_settings_menu
+
+        show_settings_menu(self, self.settings_button, self.client_config)
+
+    def _open_site(self) -> None:
+        """Логотип ведёт на публичный сайт (issue #30)."""
+        from desktop.client import CLOUD_URL
+
+        webbrowser.open(CLOUD_URL)
 
     def _open_account_menu(self) -> None:
         from desktop.client import show_account_menu
@@ -1019,28 +1091,15 @@ class TeaTableApp(ctk.CTk):
                 compound="left",
             ).grid(row=0, column=0, sticky="w")
 
-            combo = ctk.CTkComboBox(
+            combo = MultiSelectDropdown(
                 cell,
-                values=["Все"],
-                state="readonly",
+                placeholder=FILTER_PLACEHOLDERS.get(key, "Все"),
                 width=238,
-                height=30,
-                corner_radius=8,
-                border_width=1,
-                border_color=COLOR_BORDER,
-                fg_color=COLOR_BG,
-                text_color=COLOR_TEXT,
-                font=(FONT, 11),
-                dropdown_fg_color=COLOR_SURFACE,
-                dropdown_text_color=COLOR_TEXT,
-                dropdown_hover_color=COLOR_ROW_ALT,
-                dropdown_font=(FONT, 11),
-                command=lambda display, facet=key: self._on_filter_selected(
-                    facet, display
+                command=lambda values, facet=key: self._on_filter_selected(
+                    facet, values
                 ),
             )
             combo.grid(row=1, column=0, sticky="ew", pady=(3, 0))
-            combo.set("Все")
             self._filter_combos[key] = combo
 
         reset_cell = ctk.CTkFrame(panel, fg_color="transparent")
@@ -1122,7 +1181,6 @@ class TeaTableApp(ctk.CTk):
             "#0",
             text="Фото",
             anchor="center",
-            command=lambda: self._on_heading("photo"),
         )
         self.tree.column(
             "#0",
@@ -1132,17 +1190,17 @@ class TeaTableApp(ctk.CTk):
             anchor="center",
         )
         for key, heading, width, anchor, stretch, sortable in VISIBLE_COLUMNS:
-            command = (
-                self._toggle_page_checks
-                if key == "check"
-                else (lambda column=key: self._on_heading(column))
-            )
-            self.tree.heading(
-                key,
-                text=heading,
-                anchor=anchor,
-                command=command,
-            )
+            if key == "check":
+                self.tree.heading(
+                    key,
+                    text=heading,
+                    anchor=anchor,
+                    command=self._toggle_page_checks,
+                )
+            else:
+                # Сортировку по заголовку обрабатываем сами: command
+                # Treeview не получает состояние Shift/Ctrl (issue #32).
+                self.tree.heading(key, text=heading, anchor=anchor)
             self.tree.column(
                 key,
                 width=width,
@@ -1171,7 +1229,12 @@ class TeaTableApp(ctk.CTk):
         horizontal.grid(row=1, column=0, sticky="ew", padx=(1, 0), pady=(0, 1))
 
         self.tree.bind("<<TreeviewSelect>>", self._on_select)
+        # Модификаторы клика по заголовку запоминаем до сортировки: Tk не
+        # передаёт событие в command заголовка Treeview (issue #32).
+        self.tree.bind("<ButtonPress-1>", self._remember_heading_press, add="+")
+        self.tree.bind("<ButtonRelease-1>", self._on_tree_release, add="+")
         self.tree.bind("<Button-1>", self._on_tree_click, add="+")
+        self.tree.bind("<Button-3>", self._on_tree_right_click, add="+")
         self.tree.bind("<Double-1>", self._on_tree_double_click, add="+")
         self.tree.bind("<Return>", lambda _event: self._open_edit(), add="+")
         self.tree.bind("<Delete>", lambda _event: self._delete_from_ui(), add="+")
@@ -1500,23 +1563,24 @@ class TeaTableApp(ctk.CTk):
         return True
 
     def _facet_matches(self, tea: dict, facet: str) -> bool:
-        raw = self._filters.get(facet, "")
-        if not raw:
+        selected = self._filters.get(facet) or set()
+        if not selected:
             return True
         if facet == "availability":
-            return bool(tea.get("availability")) == (raw == "1")
+            value = "1" if tea.get("availability") else "0"
+            return value in selected
         if facet == "preset":
-            return self._preset_matches(tea, raw)
+            return any(self._preset_matches(tea, raw) for raw in selected)
         if facet == "tea_type":
-            return (tea.get("tea_type") or "") == raw
+            return (tea.get("tea_type") or "") in selected
         if facet == "place_of_harvest":
-            return (tea.get("place_of_harvest") or "") == raw
+            return (tea.get("place_of_harvest") or "") in selected
         if facet == "year_of_harvest":
-            return str(tea.get("year_of_harvest")) == raw
+            return str(tea.get("year_of_harvest")) in selected
         if facet == "place_of_purchase":
-            return (tea.get("place_of_purchase") or "") == raw
+            return (tea.get("place_of_purchase") or "") in selected
         if facet == "name":
-            return (tea.get("name") or "") == raw
+            return (tea.get("name") or "") in selected
         return True
 
     def _matches(self, tea: dict, ignore: str | None = None) -> bool:
@@ -1593,21 +1657,32 @@ class TeaTableApp(ctk.CTk):
             return len(tea_images(tea))
         return None
 
+    def _compare_rows(self, left: dict, right: dict) -> int:
+        for column, reverse in self._sorts:
+            first = self._raw_sort_value(left, column)
+            second = self._raw_sort_value(right, column)
+            if first is None and second is None:
+                continue
+            if first is None:
+                return 1
+            if second is None:
+                return -1
+            if first == second:
+                continue
+            result = -1 if first < second else 1
+            return -result if reverse else result
+        left_id = left.get("id")
+        right_id = right.get("id")
+        left_key = left_id if isinstance(left_id, int) else 0
+        right_key = right_id if isinstance(right_id, int) else 0
+        primary = self._sorts[0][0] if self._sorts else ""
+        if primary in ("created_at", "updated_at"):
+            return right_key - left_key
+        return left_key - right_key
+
     def _sorted_rows(self, rows: list[dict]) -> list[dict]:
-        decorated = [
-            (self._raw_sort_value(tea, self._sort_column), tea) for tea in rows
-        ]
-        present = [(value, tea) for value, tea in decorated if value is not None]
-        missing = [tea for value, tea in decorated if value is None]
-        # Стабильный tie-breaker: для дат — id по убыванию (свежие записи
-        # выше при одинаковой дате), для остальных колонок — по возрастанию.
-        present.sort(
-            key=lambda pair: pair[1].get("id") or 0,
-            reverse=self._sort_column in ("created_at", "updated_at"),
-        )
-        present.sort(key=lambda pair: pair[0], reverse=self._sort_reverse)
-        # Пустые значения всегда внизу, независимо от направления.
-        return [tea for _value, tea in present] + missing
+        # Пустые значения всегда внизу — как в карточной витрине.
+        return sorted(rows, key=cmp_to_key(self._compare_rows))
 
     def _row_values(self, tea: dict) -> tuple:
         year = tea.get("year_of_harvest")
@@ -1742,20 +1817,22 @@ class TeaTableApp(ctk.CTk):
             state="normal" if self._page < pages else "disabled"
         )
 
+    def _sort_marker(self, column: str) -> str:
+        for index, (key, reverse) in enumerate(self._sorts, start=1):
+            if key != column:
+                continue
+            arrow = "▼" if reverse else "▲"
+            return f" {index}{arrow}"
+        return ""
+
     def _update_headings(self) -> None:
         for key, heading, _width, _anchor, _stretch, sortable in VISIBLE_COLUMNS:
             if key == "check":
                 continue
-            if sortable and key == self._sort_column:
-                arrow = " ▼" if self._sort_reverse else " ▲"
-            else:
-                arrow = ""
-            self.tree.heading(key, text=heading + arrow)
+            marker = self._sort_marker(key) if sortable else ""
+            self.tree.heading(key, text=heading + marker)
         # Миниатюра сортируется по наличию своего фото — как раньше колонка «Фото».
-        photo_arrow = ""
-        if self._sort_column == "photo":
-            photo_arrow = " ▼" if self._sort_reverse else " ▲"
-        self.tree.heading("#0", text="Фото" + photo_arrow)
+        self.tree.heading("#0", text="Фото" + self._sort_marker("photo"))
         self._update_check_heading()
 
     def _update_check_heading(self) -> None:
@@ -1796,7 +1873,7 @@ class TeaTableApp(ctk.CTk):
 
     def _row_thumb(self, tea: dict) -> ImageTk.PhotoImage | None:
         """Миниатюра строки: стоковая сцена сразу, своё фото — по готовности."""
-        url = media_url(tea.get("photo"))
+        url = media_url(tea.get("photo_thumb")) or media_url(tea.get("photo"))
         if url:
             cached = self._thumbs.get(url)
             if cached is not None:
@@ -1912,23 +1989,20 @@ class TeaTableApp(ctk.CTk):
         counts: Counter,
         total: int,
     ) -> list[tuple[str, str]]:
-        current = self._filters.get(facet, "")
+        current = self._filters.get(facet) or set()
         if facet == "availability":
             specs = [
-                ("Все", ""),
                 ("В наличии", "1"),
                 ("Нет в наличии", "0"),
             ]
         elif facet == "preset":
-            specs = [("Все", "")] + [
-                (label, key) for key, label in PRESET_OPTIONS
-            ]
+            specs = [(label, key) for key, label in PRESET_OPTIONS]
         elif facet == "tea_type":
-            specs = [("Все типы", "")] + [
+            specs = [
                 (label, code) for code, label in TEA_TYPE_LABELS.items()
             ]
         elif facet == "place_of_harvest":
-            specs = [("Все регионы", "")] + [
+            specs = [
                 (label, code) for code, label in REGION_LABELS.items()
             ]
         elif facet == "year_of_harvest":
@@ -1940,7 +2014,7 @@ class TeaTableApp(ctk.CTk):
                 },
                 reverse=True,
             )
-            specs = [("Все годы", "")] + [(str(year), str(year)) for year in years]
+            specs = [(str(year), str(year)) for year in years]
         elif facet == "place_of_purchase":
             values = sorted(
                 {
@@ -1950,28 +2024,39 @@ class TeaTableApp(ctk.CTk):
                 },
                 key=str.casefold,
             )
-            specs = [("Все места", "")] + [(value, value) for value in values]
+            specs = [(value, value) for value in values]
         elif facet == "name":
             values = sorted(
                 {tea.get("name") or "" for tea in self._teas if tea.get("name")},
                 key=str.casefold,
             )
-            specs = [("Все названия", "")] + [
-                (value, value) for value in values
-            ]
+            specs = [(value, value) for value in values]
         else:
-            specs = [("Все", "")]
+            specs = []
 
         options: list[tuple[str, str]] = []
         for label, raw in specs:
-            count = total if raw == "" else counts.get(raw, 0)
-            if raw and raw != current and count == 0:
+            count = counts.get(raw, 0)
+            if raw not in current and count == 0:
                 continue
             options.append((f"{label} ({count})", raw))
 
-        if not any(raw == current for _display, raw in options):
-            self._filters[facet] = ""
-            current = ""
+        # Выбранное значение должно оставаться в списке, даже если оно
+        # сейчас не даёт записей: иначе фильтр нельзя было бы снять.
+        known = {raw for _display, raw in options}
+        for raw in sorted(current, key=str.casefold):
+            if raw in known:
+                continue
+            label = raw
+            if facet == "tea_type":
+                label = TEA_TYPE_LABELS.get(raw, raw)
+            elif facet == "place_of_harvest":
+                label = REGION_LABELS.get(raw, raw)
+            elif facet == "preset":
+                label = dict(PRESET_OPTIONS).get(raw, raw)
+            elif facet == "availability":
+                label = "В наличии" if raw == "1" else "Нет в наличии"
+            options.append((f"{label} (0)", raw))
         return options
 
     def _rebuild_filter_combos(self) -> None:
@@ -1987,30 +2072,23 @@ class TeaTableApp(ctk.CTk):
                     counts[self._facet_value(tea, facet)] += 1
 
             options = self._facet_options(facet, counts, total)
-            self._filter_labels[facet] = {
-                display: raw for display, raw in options
-            }
-            current = self._filters[facet]
-            selected_display = next(
-                (
-                    display
-                    for display, raw in options
-                    if raw == current
-                ),
-                options[0][0] if options else "",
-            )
             try:
-                combo.configure(values=[display for display, _raw in options])
-                combo.set(selected_display)
+                # _facet_options отдаёт (подпись, код), виджет ждёт (код, подпись).
+                combo.set_options(
+                    [(raw, display) for display, raw in options]
+                )
+                combo.set_selected(self._filters[facet])
             except tk.TclError:
                 return
         self._update_filter_badge()
 
-    def _on_filter_selected(self, facet: str, display: str) -> None:
-        raw = self._filter_labels.get(facet, {}).get(display, "")
-        if raw == self._filters.get(facet):
+    def _on_filter_selected(
+        self, facet: str, values: tuple[str, ...] | list[str]
+    ) -> None:
+        selected = {str(value) for value in values}
+        if selected == self._filters.get(facet):
             return
-        self._filters[facet] = raw
+        self._filters[facet] = selected
         self._checked_ids.clear()
         self._page = 1
         self._rebuild_view()
@@ -2027,8 +2105,8 @@ class TeaTableApp(ctk.CTk):
     def _reset_filters(self) -> None:
         if not any(self._filters.values()):
             return
-        for key in self._filters:
-            self._filters[key] = ""
+        for value in self._filters.values():
+            value.clear()
         self._checked_ids.clear()
         self._page = 1
         self._rebuild_view()
@@ -2036,7 +2114,7 @@ class TeaTableApp(ctk.CTk):
         self._set_status("Фильтры сброшены", COLOR_ACCENT)
 
     def _update_filter_badge(self) -> None:
-        active = sum(1 for value in self._filters.values() if value)
+        active = sum(len(values) for values in self._filters.values())
         arrow = "▴" if self._filter_open else "▾"
         text = f"Фильтры ({active}) {arrow}" if active else f"Фильтры {arrow}"
         try:
@@ -2071,7 +2149,28 @@ class TeaTableApp(ctk.CTk):
 
     # ---------------------------------------------------------- сортировка
 
-    def _on_heading(self, column: str) -> None:
+    def _remember_heading_press(self, event) -> None:
+        """Запоминает, что нажатие пришлось на заголовок, и его колонку."""
+        self._heading_press_region = self.tree.identify_region(
+            event.x, event.y
+        )
+        self._heading_press_column = self.tree.identify_column(event.x)
+
+    def _on_tree_release(self, event):
+        """Сортировка по клику на заголовок, Shift/Ctrl — добавить критерий."""
+        if self._heading_press_region != "heading":
+            return None
+        if self.tree.identify_region(event.x, event.y) != "heading":
+            return None
+        if self.tree.identify_column(event.x) != self._heading_press_column:
+            return None
+        column = self._column_key(self._heading_press_column)
+        if column is None or column == "check":
+            return None
+        self._on_heading(column, additive=bool(event.state & 0x0005))
+        return "break"
+
+    def _on_heading(self, column: str, additive: bool = False) -> None:
         spec = next(
             (
                 item
@@ -2082,13 +2181,63 @@ class TeaTableApp(ctk.CTk):
         )
         if spec is None:
             return
-        if column == self._sort_column:
-            self._sort_reverse = not self._sort_reverse
+
+        index = next(
+            (
+                position
+                for position, (key, _reverse) in enumerate(self._sorts)
+                if key == column
+            ),
+            None,
+        )
+        if additive:
+            if index is not None:
+                key, reverse = self._sorts[index]
+                self._sorts[index] = (key, not reverse)
+            elif len(self._sorts) >= MAX_SORTS:
+                self._set_status(
+                    f"Не больше {MAX_SORTS} критериев сортировки",
+                    COLOR_WARN,
+                )
+                return
+            else:
+                self._sorts.append(
+                    (column, column in DEFAULT_SORT_REVERSE)
+                )
+        elif len(self._sorts) == 1 and self._sorts[0][0] == column:
+            key, reverse = self._sorts[0]
+            self._sorts = [(key, not reverse)]
         else:
-            self._sort_column = column
-            self._sort_reverse = False
+            self._sorts = [(column, column in DEFAULT_SORT_REVERSE)]
+
         self._page = 1
         self._rebuild_view()
+        self._show_sort_status()
+
+    def _show_sort_status(self) -> None:
+        labels = {
+            key: heading
+            for key, heading, _width, _anchor, _stretch, _sortable in COLUMNS
+        }
+        parts = [
+            f"{index}. {labels.get(key, key)}{'▼' if reverse else '▲'}"
+            for index, (key, reverse) in enumerate(self._sorts, start=1)
+        ]
+        self._set_status(
+            "Сортировка: "
+            + ", ".join(parts)
+            + " · Shift+клик — добавить критерий, правый клик — сбросить",
+            COLOR_MUTED,
+        )
+
+    def _on_tree_right_click(self, event):
+        if self.tree.identify_region(event.x, event.y) != "heading":
+            return None
+        self._sorts = list(DEFAULT_SORTS)
+        self._page = 1
+        self._rebuild_view()
+        self._set_status("Сортировка сброшена", COLOR_MUTED)
+        return "break"
 
     # ------------------------------------------------------------ страницы
 

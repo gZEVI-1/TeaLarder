@@ -12,7 +12,10 @@ Encrypt) или самоподписанный из ``deploy/tealarder-selfsigne
 складывается в один PEM во временном каталоге — requests принимает только
 путь к файлу.
 
-``TEA_VERIFY_SSL=False`` полностью отключает проверку (только для отладки).
+Проверка TLS не отключается: для самоподписанного сервера добавьте его
+сертификат через ``TEA_CA_BUNDLE``. Раньше существовал аварийный
+``TEA_VERIFY_SSL=False``, но он позволял незаметно подменить сервер и
+перехватить токены авторизации, поэтому удалён.
 """
 
 from __future__ import annotations
@@ -22,8 +25,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+from shared.private_files import write_private_text
+
 _CACHE: str | bool | None = None
-_OPTOUT = {"0", "false", "no", "off"}
 
 
 def bundle_root() -> Path:
@@ -76,21 +80,19 @@ def _combined_bundle(parts: list[Path]) -> str | None:
     if not payload:
         return None
     target = Path(tempfile.gettempdir()) / "tealarder-ca-bundle.pem"
-    try:
-        target.write_text(payload + "\n", encoding="utf-8")
-    except OSError:
+    if not write_private_text(target, payload + "\n"):
         return None
     return str(target)
 
 
 def verify() -> str | bool:
-    """Значение ``verify`` для requests: путь к PEM, ``True`` или ``False``."""
+    """Значение ``verify`` для requests: путь к PEM или ``True``.
+
+    ``False`` намеренно не возвращается: отключение проверки сертификата
+    делает вход и токены уязвимыми к MITM.
+    """
     global _CACHE
     if _CACHE is not None:
-        return _CACHE
-
-    if os.getenv("TEA_VERIFY_SSL", "True").strip().lower() in _OPTOUT:
-        _CACHE = False
         return _CACHE
 
     extras = _extra_cas()

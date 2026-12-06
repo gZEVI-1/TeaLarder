@@ -36,6 +36,11 @@ urlpatterns = [
     path('', catalog_views.index_view, name='index'),
     path('catalog/', catalog_views.types_view, name='types'),
     path('upload/', catalog_views.upload_view, name='upload'),
+    path(
+        'tea/<int:pk>/photo/thumb/',
+        catalog_views.tea_photo_thumb_view,
+        name='tea-photo-thumb',
+    ),
     path('tea/<int:pk>/', catalog_views.detail_view, name='detail'),
 
     path('u/<str:public_id>/', catalog_views.public_index_view, name='public_index'),
