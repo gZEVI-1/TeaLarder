@@ -44,6 +44,7 @@ TeaLarder/
 │   └── tls.py                # проверка TLS в клиентах
 ├── desktop/                  # десктопные клиенты
 │   ├── app.py                # лаунчер и точка входа TeaLarder.exe
+│   ├── runner.py             # запуск видов и переключение витрина ↔ таблица
 │   ├── showcase.py           # карточки и транспорт TeaApi
 │   ├── table.py              # админ-таблица
 │   ├── client.py             # режимы, вход, меню аккаунта
@@ -103,13 +104,18 @@ Pillow, `customtkinter`, `requests`). `requirements.txt` — только сер
 Генератор обновляет:
 
 - `Catalog/static/catalog/stock/*.jpg` — сцены для сортов без своего фото;
-- `Catalog/static/catalog/types/*.jpg` — картинки групп на странице «Каталог»;
+- `Catalog/static/catalog/types/*.jpg` — квадратные фото групп на странице
+  «Каталог»: снимки из `logos-design/сорта`, а для групп без снимка — сцена
+  из `shared/art.py`; `all.jpg` — мозаика 2×2 для карточки «Все сорта»;
 - `Catalog/templates/catalog/_icons.html` — SVG-спрайт иконок;
 - `Catalog/static/catalog/brand/*.png` — логотип для шапки, favicon и
   apple-touch-icon.
 
 Источник логотипа — `logos-design/logo-light.png`; нужные размеры заданы в
-`shared.brand.BRAND_ASSETS`. Скрипт идемпотентен: править сгенерированные файлы
+`shared.brand.BRAND_ASSETS`. Фотографии групп берутся из `logos-design/сорта`
+(белый, зелёный, матча, улун, красный, хэй ча, шу пуэр, шен пуэр) и вписываются
+в квадрат 800×800; если снимка нет, рисуется сцена из `shared/art.py`.
+Скрипт идемпотентен: править сгенерированные файлы
 руками не нужно — после изменений в `shared/art.py` или замены логотипа
 достаточно повторить команду. Локально при `DEBUG=True` статика отдаётся сразу,
 на сервере — только после `collectstatic`.
@@ -124,28 +130,32 @@ Pillow, `customtkinter`, `requests`). `requirements.txt` — только сер
 ## 4. Сборка Windows-программы
 
 ```powershell
-.venv\Scripts\python.exe scripts\build_exe.py
+.venv\Scripts\python.exe scripts\build_exe.py --skip-onefile
+.venv\Scripts\python.exe scripts\build_installer.py
 ```
 
 Скрипт читает версию из `VERSION`, собирает иконку и `version_info.txt`, выполняет
-`collectstatic`, запускает PyInstaller в режимах onedir и onefile, прогоняет
-`--selftest` и обновляет контрольные суммы.
+`collectstatic`, запускает PyInstaller в режиме onedir, прогоняет `--selftest`
+и обновляет контрольные суммы. Установщик собирается Inno Setup (скрипт
+`packaging/inno/tealarder.iss`).
 
 Результат — в `Releases/<VERSION>/`:
 
 | Файл | Что это |
 |---|---|
-| `TeaLarder-<VERSION>.exe` | Один файл: оба клиента и локальный сервер |
 | `TeaLarder-<VERSION>-win64.zip` | Portable-папка `TeaLarder` с `TeaLarder.exe` и `_internal` |
+| `TeaLarder-<VERSION>-setup.exe` | Установщик с деинсталлятором; данные в `data` рядом с exe |
 | `RELEASE_NOTES.md` | Описание релиза для GitHub |
 | `SHA256SUMS.txt` | Контрольные суммы артефактов |
 
-Ключи: `--skip-onefile` — только onedir, `--skip-tests` — без `--selftest`.
+Ключи `build_exe.py`: `--skip-onefile` — только onedir, `--skip-tests` — без
+`--selftest`. `build_installer.py` требует Inno Setup (`ISCC.exe`; путь можно
+задать переменной `INNO_SETUP_ISCC`).
 
 В собранном виде:
 
-- база, медиа и логи — `%LOCALAPPDATA%\TeaLarder`;
-- режим и аккаунт — `%APPDATA%\TeaLarder\config.json`;
+- база, медиа, логи и `config.json` — папка `data` рядом с `TeaLarder.exe`
+  (у установщика — в папке установки, не в `%LOCALAPPDATA%`/`%APPDATA%`);
 - у лаунчера `python -m desktop` в исходниках — `state/local/`;
 - в сборку включается сертификат demo-сервера
   `deploy/tealarder-selfsigned.crt`; клиенты доверяют системным CA плюс этому
