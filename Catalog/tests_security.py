@@ -7,6 +7,7 @@
 
 import os
 import stat
+import sys
 import tempfile
 from pathlib import Path
 from unittest import skipIf
@@ -206,12 +207,12 @@ class PrivateFileTests(TestCase):
 
 
 class LocalAuthStorageTests(TestCase):
-    def _write_legacy(self, data: Path, username="local", password="legacy-pass"):
+    def _write_legacy(self, data: Path, username="local", password=None):
         path = data / "local_auth.json"
-        path.write_text(
-            '{"username": "%s"}' % (username,),
-            encoding="utf-8",
-        )
+        payload = '{"username": "%s"' % (username,)
+        if password is not None:
+            payload += ', "password": "%s"' % (password,)
+        path.write_text(payload + "}", encoding="utf-8")
         return path
 
     def test_password_is_moved_to_keyring_and_removed_from_file(self):
@@ -219,7 +220,7 @@ class LocalAuthStorageTests(TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)
-            legacy = self._write_legacy(data)
+            legacy = self._write_legacy(data, password="legacy-pass")
 
             stored = {}
 
@@ -227,16 +228,9 @@ class LocalAuthStorageTests(TestCase):
                 stored[username] = password
                 return True
 
-            original_read_text = Path.read_text
-
-            def fake_read_text(self, *args, **kwargs):
-                if self == legacy:
-                    return '{"username": "local", "password": "legacy-pass"}'
-                return original_read_text(self, *args, **kwargs)
-
             with patch("desktop.runtime._keyring_get", return_value=None), patch(
                 "desktop.runtime._keyring_set", side_effect=fake_set
-            ), patch("pathlib.Path.read_text", side_effect=fake_read_text):
+            ):
                 username, password = runtime._load_or_create_local_auth(data)
 
             self.assertEqual(username, "local")
@@ -312,6 +306,52 @@ class TransferSourceKeyTests(TestCase):
         other = transfer_source_key({"id": 43})
         self.assertEqual(first, second)
         self.assertNotEqual(first, other)
+
+
+class PathLayoutTests(TestCase):
+    def test_frozen_data_and_config_live_next_to_exe(self):
+        from shared import paths
+
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "TeaLarder.exe"
+            with patch.object(sys, "frozen", True, create=True), patch.object(
+                sys, "executable", str(exe)
+            ), patch.dict(
+                os.environ,
+                {"TEA_DATA_DIR": "", "TEA_CONFIG_DIR": ""},
+                clear=False,
+            ):
+                self.assertEqual(paths.data_dir(), (Path(tmp) / "data").resolve())
+                self.assertEqual(paths.config_dir(), (Path(tmp) / "data").resolve())
+
+    def test_legacy_data_is_migrated_once(self):
+        from desktop import runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            legacy = root / "legacy"
+            (legacy / "media").mkdir(parents=True)
+            (legacy / "db.sqlite3").write_text("database", encoding="utf-8")
+            (legacy / "secret.key").write_text("s" * 64, encoding="utf-8")
+            (legacy / "media" / "photo.jpg").write_text("photo", encoding="utf-8")
+            data = root / "install" / "data"
+            data.mkdir(parents=True)
+
+            with patch(
+                "shared.paths.legacy_data_dir", return_value=legacy
+            ), patch(
+                "shared.paths.legacy_config_file", return_value=None
+            ), patch.dict(os.environ, {"TEA_DATA_DIR": ""}, clear=False):
+                runtime._migrate_legacy_data(data)
+
+            self.assertEqual(
+                (data / "db.sqlite3").read_text(encoding="utf-8"), "database"
+            )
+            self.assertEqual(
+                (data / "media" / "photo.jpg").read_text(encoding="utf-8"),
+                "photo",
+            )
+            self.assertTrue((data / ".migrated-from-appdata").exists())
 
 
 class SecuritySettingsTests(TestCase):

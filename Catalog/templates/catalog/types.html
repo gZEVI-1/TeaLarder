@@ -29,12 +29,12 @@
 <div class="types-grid">
   {% for group in groups %}
     <a class="type-card" href="{{ group.url }}"
-       aria-label="{{ group.label }}: в наличии {{ group.available }}">
+       aria-label="{% if group.is_all %}Все сорта: {{ group.total }} в коллекции{% else %}{{ group.label }}: в наличии {{ group.available }}{% endif %}">
       <img class="type-card-image" src="{{ group.image }}"
-           alt="{{ group.label }}" loading="lazy" width="800">
+           alt="{{ group.label }}" loading="lazy" width="800" height="800">
       <span class="type-card-body">
         <span class="type-card-title">{{ group.label }}</span>
-        <span class="type-card-available">В наличии {{ group.available }}</span>
+        <span class="type-card-available">{% if group.is_all %}{{ group.total }} {{ group.total|plural:"сорт,сорта,сортов" }} в коллекции{% else %}В наличии {{ group.available }}{% endif %}</span>
         <span class="type-card-foot">
           смотреть
           <svg class="icon"><use href="#i-up"/></svg>

@@ -741,7 +741,12 @@
       justify-content: center;
       min-height: 260px;
       box-shadow: var(--tea-shadow-soft);
+      cursor: zoom-in;
+      color: inherit;
+      text-decoration: none;
     }
+    .detail-photo:focus-visible,
+    .gallery-item:focus-visible { outline: 3px solid var(--tea-accent); outline-offset: 3px; }
     .detail-photo img { width: 100%; max-height: 430px; object-fit: cover; display: block; }
     .gallery-thumb {
       width: 96px;
@@ -758,56 +763,7 @@
       display: inline-block;
       line-height: 0;
       cursor: zoom-in;
-    }
-    .gallery-item::before {
-      content: "";
-      position: fixed;
-      inset: 0;
-      z-index: 1040;
-      background: rgba(30, 26, 18, .55);
-      opacity: 0;
-      visibility: hidden;
-      pointer-events: none;
-      transition: opacity .16s ease, visibility .16s ease;
-    }
-    .gallery-item:hover::before,
-    .gallery-item:focus-visible::before {
-      opacity: 1;
-      visibility: visible;
-    }
-    .gallery-zoom {
-      position: fixed;
-      left: 50%;
-      top: 50%;
-      z-index: 1041;
-      width: min(86vw, 820px);
-      max-height: 80vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      overflow: hidden;
-      border-radius: 1rem;
-      background: #1f1b14;
-      box-shadow: 0 1.2rem 4rem rgba(0, 0, 0, .45);
-      opacity: 0;
-      visibility: hidden;
-      pointer-events: none;
-      transform: translate(-50%, -50%) scale(.98);
-      transition: opacity .16s ease, transform .16s ease, visibility .16s ease;
-    }
-    .gallery-item:hover .gallery-zoom,
-    .gallery-item:focus-visible .gallery-zoom {
-      opacity: 1;
-      visibility: visible;
-      transform: translate(-50%, -50%) scale(1);
-    }
-    .gallery-zoom img {
-      display: block;
-      width: auto;
-      height: auto;
-      max-width: 100%;
-      max-height: 80vh;
-      object-fit: contain;
+      border-radius: .65rem;
     }
     .panel-tea {
       background: var(--tea-surface);
@@ -868,6 +824,145 @@
     .tea-description { font-size: .96rem; line-height: 1.62; color: #3a4230; }
     .tea-description p:last-child { margin-bottom: 0; }
 
+    /* -------------------------------------------- просмотр фото (lightbox) */
+    body.lightbox-open { overflow: hidden; }
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 1080;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .lightbox[hidden] { display: none; }
+    .lightbox-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(20, 17, 12, .88);
+    }
+    .lightbox-dialog {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      outline: none;
+    }
+    .lightbox-top,
+    .lightbox-bottom {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: .5rem .9rem;
+      padding: .7rem 1rem;
+      color: #f6f0e3;
+    }
+    .lightbox-top { padding-top: max(.7rem, env(safe-area-inset-top)); }
+    .lightbox-bottom {
+      justify-content: center;
+      padding-bottom: max(.7rem, env(safe-area-inset-bottom));
+    }
+    .lightbox-title {
+      font-size: .95rem;
+      font-weight: 600;
+      line-height: 1.25;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .lightbox-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 2.4rem;
+      height: 2.4rem;
+      padding: 0 .65rem;
+      border: 1px solid rgba(246, 240, 227, .32);
+      border-radius: 999px;
+      background: rgba(246, 240, 227, .08);
+      color: #f6f0e3;
+      font-size: 1.25rem;
+      line-height: 1;
+      cursor: pointer;
+      transition: background .14s ease, border-color .14s ease;
+    }
+    .lightbox-btn:hover,
+    .lightbox-btn:focus-visible {
+      background: rgba(246, 240, 227, .2);
+      border-color: rgba(246, 240, 227, .6);
+    }
+    .lightbox-btn:disabled { opacity: .35; cursor: default; }
+    .lightbox-zoom,
+    .lightbox-nav {
+      display: inline-flex;
+      align-items: center;
+      gap: .4rem;
+    }
+    .lightbox-zoom .lightbox-btn,
+    .lightbox-nav .lightbox-btn { min-width: 2.15rem; height: 2.15rem; font-size: 1.05rem; }
+    .lightbox-zoom [data-lightbox-zoom="reset"] {
+      min-width: 3.6rem;
+      font-size: .78rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    .lightbox-counter {
+      min-width: 4.5rem;
+      text-align: center;
+      font-size: .85rem;
+      font-variant-numeric: tabular-nums;
+      color: rgba(246, 240, 227, .86);
+    }
+    .lightbox-hint {
+      width: 100%;
+      text-align: center;
+      font-size: .72rem;
+      color: rgba(246, 240, 227, .58);
+    }
+    .lightbox-stage {
+      position: relative;
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      touch-action: none;
+    }
+    .lightbox-image {
+      display: block;
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      user-select: none;
+      -webkit-user-drag: none;
+      transform-origin: center center;
+      will-change: transform;
+      cursor: zoom-in;
+    }
+    .lightbox-stage.is-zoomed .lightbox-image { cursor: grab; }
+    .lightbox-stage.is-dragging .lightbox-image { cursor: grabbing; }
+    .lightbox-stage.is-loading .lightbox-image { visibility: hidden; }
+    .lightbox-stage.is-dragging { cursor: grabbing; }
+    .lightbox-status {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem;
+      color: rgba(246, 240, 227, .82);
+      font-size: .9rem;
+      text-align: center;
+      pointer-events: none;
+    }
+    .lightbox-status[hidden] { display: none; }
+
     /* ------------------------------------------------------------ подвал */
     .footer-tea {
       background: var(--tea-surface);
@@ -897,10 +992,9 @@
     }
     .empty-state .icon { width: 2.6rem; height: 2.6rem; color: var(--tea-chip-hover); display: block; margin: 0 auto .75rem; }
 
-    /* Стоковая картинка или фото отсутствующего сорта — серая. */
-    .tea-card-media.is-unavailable img,
-    .detail-photo.is-unavailable img,
-    .gallery-item.is-unavailable img { filter: grayscale(1); }
+    /* Стоковая картинка отсутствующего сорта на карточках — серая.
+       На странице чая фотографии всегда остаются цветными. */
+    .tea-card-media.is-unavailable img { filter: grayscale(1); }
 
     /* ------------------------------------------- обзор по основным сортам */
     .types-head {
@@ -963,7 +1057,7 @@
       display: block;
       width: 100%;
       height: auto;
-      aspect-ratio: 16 / 9;
+      aspect-ratio: 1 / 1;
       object-fit: cover;
       background: #e9e2d1;
       transition: transform .35s ease;
@@ -1111,12 +1205,11 @@
         border-color: var(--tea-border);
       }
       .type-card:hover .type-card-image { transform: none; }
-      .gallery-item::before, .gallery-zoom { display: none; }
     }
 
     @media (prefers-reduced-motion: reduce) {
       .tea-card, .tea-card-media img, .gallery-thumb, .type-card, .type-card-image { transition: none; }
-      .gallery-item::before, .gallery-zoom { transition: none; }
+      .lightbox-btn { transition: none; }
     }
   </style>
 </head>
@@ -1178,7 +1271,6 @@
         Чайная кладовая · личный каталог чая
       </span>
       <span>
-        Собираем сорта, регионы и оценки в одном месте ·
         <a href="https://github.com/gZEVI-1/TeaLarder" target="_blank" rel="noopener">GitHub</a> ·
         <a href="https://boosty.to/gzevi" target="_blank" rel="noopener">Boosty</a> ·
         {% if user.is_authenticated %}
@@ -1190,6 +1282,7 @@
     </div>
   </footer>
 
+  {% block scripts %}{% endblock %}
   <script
     src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"
     integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz"

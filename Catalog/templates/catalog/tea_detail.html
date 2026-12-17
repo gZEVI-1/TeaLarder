@@ -20,15 +20,25 @@
 
 <div class="row g-4">
   <div class="col-md-5 col-lg-4">
-    <div class="detail-photo mb-3{% if not tea.availability %} is-unavailable{% endif %}">
-      {% if tea.photo %}
+    {% if tea.photo %}
+      <a class="detail-photo mb-3" href="{{ tea.photo.url }}"
+         role="button" tabindex="0" aria-haspopup="dialog"
+         aria-label="Увеличить фото: {{ tea.name }}"
+         data-lightbox data-lightbox-alt="{{ tea.name }}">
         <img src="{{ tea.photo.url }}" alt="{{ tea.name }}">
-      {% else %}
-        {% stock_photo as stock_src %}
-        {% stock_alt as stock_alt %}
-        <img src="{{ stock_src }}" alt="{{ tea.name }} — {{ stock_alt|lower }}">
-      {% endif %}
-    </div>
+      </a>
+    {% else %}
+      {% stock_photo as stock_src %}
+      {% stock_alt as stock_alt %}
+      <a class="detail-photo mb-3" href="{{ stock_src }}"
+         role="button" tabindex="0" aria-haspopup="dialog"
+         aria-label="Увеличить фото: {{ tea.name }}"
+         data-lightbox
+         data-lightbox-alt="{{ tea.name }} — {{ stock_alt|lower }}">
+        <img src="{{ stock_src }}"
+             alt="{{ tea.name }} — {{ stock_alt|lower }}">
+      </a>
+    {% endif %}
 
     {% if tea.images.all %}
       <h2 class="section-title">
@@ -36,15 +46,14 @@
       </h2>
       <div class="d-flex flex-wrap gap-2">
         {% for image in tea.images.all %}
-          <a class="gallery-item{% if not tea.availability %} is-unavailable{% endif %}"
-             href="{{ image.image.url }}" target="_blank" rel="noopener">
+          <a class="gallery-item" href="{{ image.image.url }}"
+             role="button" tabindex="0" aria-haspopup="dialog"
+             aria-label="Увеличить фото {{ forloop.counter }}: {{ tea.name }}"
+             data-lightbox
+             data-lightbox-alt="{{ tea.name }} — фото {{ forloop.counter }}">
             <img class="gallery-thumb" src="{{ image.image.url }}"
                  alt="{{ tea.name }} — фото {{ forloop.counter }}"
                  loading="lazy" width="96" height="96">
-            <span class="gallery-zoom" aria-hidden="true">
-              <img src="{{ image.image.url }}"
-                   alt="{{ tea.name }} — фото {{ forloop.counter }}">
-            </span>
           </a>
         {% endfor %}
       </div>
@@ -135,4 +144,393 @@
     </div>
   </div>
 </div>
+
+<div class="lightbox" id="tea-lightbox" hidden>
+  <div class="lightbox-backdrop" data-lightbox-close></div>
+  <div class="lightbox-dialog" role="dialog" aria-modal="true"
+       aria-label="Просмотр фото" tabindex="-1" data-lightbox-dialog>
+    <div class="lightbox-top">
+      <span class="lightbox-title" data-lightbox-title>{{ tea.name }}</span>
+      <button type="button" class="lightbox-btn" data-lightbox-close
+              aria-label="Закрыть просмотр">✕</button>
+    </div>
+    <div class="lightbox-stage" data-lightbox-stage>
+      <img class="lightbox-image" data-lightbox-image src="" alt="" draggable="false">
+      <span class="lightbox-status" data-lightbox-status hidden></span>
+    </div>
+    <div class="lightbox-bottom">
+      <div class="lightbox-zoom" aria-label="Масштаб">
+        <button type="button" class="lightbox-btn" data-lightbox-zoom="out"
+                aria-label="Уменьшить">−</button>
+        <button type="button" class="lightbox-btn" data-lightbox-zoom="reset"
+                aria-label="Сбросить масштаб">100%</button>
+        <button type="button" class="lightbox-btn" data-lightbox-zoom="in"
+                aria-label="Увеличить">+</button>
+      </div>
+      <div class="lightbox-nav">
+        <button type="button" class="lightbox-btn" data-lightbox-prev
+                aria-label="Предыдущее фото">‹</button>
+        <span class="lightbox-counter" data-lightbox-counter></span>
+        <button type="button" class="lightbox-btn" data-lightbox-next
+                aria-label="Следующее фото">›</button>
+      </div>
+      <span class="lightbox-hint">Колесо мыши или двойной клик — масштаб</span>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  "use strict";
+  var triggers = Array.prototype.slice.call(document.querySelectorAll("[data-lightbox]"));
+  var overlay = document.getElementById("tea-lightbox");
+  if (!triggers.length || !overlay) return;
+
+  var dialog = overlay.querySelector("[data-lightbox-dialog]");
+  var stage = overlay.querySelector("[data-lightbox-stage]");
+  var image = overlay.querySelector("[data-lightbox-image]");
+  var title = overlay.querySelector("[data-lightbox-title]");
+  var status = overlay.querySelector("[data-lightbox-status]");
+  var counter = overlay.querySelector("[data-lightbox-counter]");
+  var prevButton = overlay.querySelector("[data-lightbox-prev]");
+  var nextButton = overlay.querySelector("[data-lightbox-next]");
+  var zoomReset = overlay.querySelector('[data-lightbox-zoom="reset"]');
+  var closeButtons = Array.prototype.slice.call(overlay.querySelectorAll("[data-lightbox-close]"));
+
+  var MIN_SCALE = 1;
+  var MAX_SCALE = 4;
+  var ZOOM_STEP = 1.25;
+  var index = 0;
+  var scale = 1;
+  var tx = 0;
+  var ty = 0;
+  var drag = null;
+  var pinch = null;
+  var pointers = {};
+  var loadToken = 0;
+  var lastFocus = null;
+  var isOpen = false;
+
+  function clamp(value, min, max) {
+    return Math.min(max, Math.max(min, value));
+  }
+
+  function stageCenter() {
+    var rect = stage.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  }
+
+  function clampTranslation() {
+    var maxX = Math.max(0, (image.clientWidth * scale - stage.clientWidth) / 2);
+    var maxY = Math.max(0, (image.clientHeight * scale - stage.clientHeight) / 2);
+    tx = clamp(tx, -maxX, maxX);
+    ty = clamp(ty, -maxY, maxY);
+  }
+
+  function applyTransform() {
+    clampTranslation();
+    image.style.transform =
+      "translate(" + tx + "px, " + ty + "px) scale(" + scale + ")";
+    stage.classList.toggle("is-zoomed", scale > 1.001);
+    if (zoomReset) {
+      zoomReset.textContent = Math.round(scale * 100) + "%";
+    }
+  }
+
+  function resetZoom() {
+    scale = 1;
+    tx = 0;
+    ty = 0;
+    drag = null;
+    stage.classList.remove("is-dragging");
+    applyTransform();
+  }
+
+  function zoomTo(nextScale, clientX, clientY) {
+    nextScale = clamp(nextScale, MIN_SCALE, MAX_SCALE);
+    if (Math.abs(nextScale - scale) < 0.001) return;
+    if (nextScale === 1) {
+      scale = 1;
+      tx = 0;
+      ty = 0;
+      applyTransform();
+      return;
+    }
+    var center = stageCenter();
+    var qx = (clientX === undefined ? center.x : clientX) - center.x;
+    var qy = (clientY === undefined ? center.y : clientY) - center.y;
+    var ratio = nextScale / scale;
+    tx = qx - ratio * (qx - tx);
+    ty = qy - ratio * (qy - ty);
+    scale = nextScale;
+    applyTransform();
+  }
+
+  function setLoading(text) {
+    stage.classList.add("is-loading");
+    if (status) {
+      status.textContent = text || "Загрузка фото…";
+      status.hidden = false;
+    }
+  }
+
+  function clearLoading() {
+    stage.classList.remove("is-loading");
+    if (status) status.hidden = true;
+  }
+
+  function show(nextIndex) {
+    var total = triggers.length;
+    index = ((nextIndex % total) + total) % total;
+    var trigger = triggers[index];
+    var url = trigger.getAttribute("href") || trigger.getAttribute("data-lightbox-src");
+    if (!url) return;
+    resetZoom();
+    loadToken += 1;
+    var token = loadToken;
+    setLoading();
+    image.onload = function () {
+      if (token !== loadToken) return;
+      clearLoading();
+      resetZoom();
+    };
+    image.onerror = function () {
+      if (token !== loadToken) return;
+      stage.classList.remove("is-loading");
+      if (status) {
+        status.textContent = "Не удалось загрузить фото";
+        status.hidden = false;
+      }
+    };
+    image.src = url;
+    image.alt = trigger.getAttribute("data-lightbox-alt") ||
+      trigger.getAttribute("aria-label") || "";
+    if (title) {
+      title.textContent = trigger.getAttribute("data-lightbox-alt") ||
+        trigger.getAttribute("aria-label") || "";
+    }
+    if (counter) counter.textContent = (index + 1) + " / " + total;
+    var single = total <= 1;
+    if (prevButton) prevButton.disabled = single;
+    if (nextButton) nextButton.disabled = single;
+  }
+
+  function open(trigger) {
+    var position = triggers.indexOf(trigger);
+    if (position < 0) position = 0;
+    lastFocus = trigger;
+    isOpen = true;
+    overlay.hidden = false;
+    document.body.classList.add("lightbox-open");
+    show(position);
+    document.addEventListener("keydown", onKeyDown);
+    try {
+      dialog.focus({ preventScroll: true });
+    } catch (error) {
+      dialog.focus();
+    }
+  }
+
+  function close() {
+    if (!isOpen) return;
+    isOpen = false;
+    loadToken += 1;
+    overlay.hidden = true;
+    document.body.classList.remove("lightbox-open");
+    document.removeEventListener("keydown", onKeyDown);
+    image.removeAttribute("src");
+    pointers = {};
+    drag = null;
+    pinch = null;
+    stage.classList.remove("is-dragging", "is-loading");
+    if (status) status.hidden = true;
+    resetZoom();
+    if (lastFocus && typeof lastFocus.focus === "function") {
+      try { lastFocus.focus({ preventScroll: true }); } catch (error) { lastFocus.focus(); }
+    }
+    lastFocus = null;
+  }
+
+  function onKeyDown(event) {
+    if (!isOpen) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+      return;
+    }
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      show(index - 1);
+      return;
+    }
+    if (event.key === "ArrowRight") {
+      event.preventDefault();
+      show(index + 1);
+      return;
+    }
+    if (event.key === "+" || event.key === "=") {
+      event.preventDefault();
+      zoomTo(scale * ZOOM_STEP);
+      return;
+    }
+    if (event.key === "-" || event.key === "_") {
+      event.preventDefault();
+      zoomTo(scale / ZOOM_STEP);
+      return;
+    }
+    if (event.key === "0") {
+      event.preventDefault();
+      resetZoom();
+      return;
+    }
+    if (event.key === "Tab") {
+      var focusable = Array.prototype.slice.call(
+        dialog.querySelectorAll("button:not(:disabled)")
+      );
+      if (!focusable.length) return;
+      var first = focusable[0];
+      var last = focusable[focusable.length - 1];
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+  }
+
+  triggers.forEach(function (trigger) {
+    trigger.addEventListener("click", function (event) {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      open(trigger);
+    });
+    trigger.addEventListener("keydown", function (event) {
+      if (event.key === "Enter" || event.key === " " || event.key === "Spacebar") {
+        event.preventDefault();
+        open(trigger);
+      }
+    });
+  });
+
+  closeButtons.forEach(function (button) {
+    button.addEventListener("click", function () { close(); });
+  });
+
+  if (prevButton) {
+    prevButton.addEventListener("click", function () { show(index - 1); });
+  }
+  if (nextButton) {
+    nextButton.addEventListener("click", function () { show(index + 1); });
+  }
+
+  overlay.querySelectorAll("[data-lightbox-zoom]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      var action = button.getAttribute("data-lightbox-zoom");
+      if (action === "in") zoomTo(scale * ZOOM_STEP);
+      else if (action === "out") zoomTo(scale / ZOOM_STEP);
+      else resetZoom();
+    });
+  });
+
+  stage.addEventListener("wheel", function (event) {
+    if (!isOpen) return;
+    event.preventDefault();
+    var factor = Math.exp(-event.deltaY * 0.0015);
+    zoomTo(scale * factor, event.clientX, event.clientY);
+  }, { passive: false });
+
+  image.addEventListener("dblclick", function (event) {
+    event.preventDefault();
+    if (scale > 1.001) resetZoom();
+    else zoomTo(2, event.clientX, event.clientY);
+  });
+
+  function pointerList() {
+    return Object.keys(pointers).map(function (key) { return pointers[key]; });
+  }
+
+  stage.addEventListener("pointerdown", function (event) {
+    if (!isOpen) return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    pointers[event.pointerId] = { x: event.clientX, y: event.clientY };
+    try { stage.setPointerCapture(event.pointerId); } catch (error) { /* noop */ }
+    var active = pointerList();
+    if (active.length === 2) {
+      var center = stageCenter();
+      var midX = (active[0].x + active[1].x) / 2;
+      var midY = (active[0].y + active[1].y) / 2;
+      pinch = {
+        startDistance: Math.hypot(active[0].x - active[1].x, active[0].y - active[1].y) || 1,
+        startScale: scale,
+        startTx: tx,
+        startTy: ty,
+        worldX: (midX - center.x - tx) / scale,
+        worldY: (midY - center.y - ty) / scale
+      };
+      drag = null;
+      stage.classList.remove("is-dragging");
+    } else if (active.length === 1 && scale > 1.001) {
+      drag = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        startTx: tx,
+        startTy: ty
+      };
+      stage.classList.add("is-dragging");
+    }
+    event.preventDefault();
+  });
+
+  stage.addEventListener("pointermove", function (event) {
+    if (!isOpen || !pointers[event.pointerId]) return;
+    pointers[event.pointerId] = { x: event.clientX, y: event.clientY };
+    var active = pointerList();
+    if (pinch && active.length >= 2) {
+      var distance = Math.hypot(
+        active[0].x - active[1].x, active[0].y - active[1].y
+      ) || 1;
+      var midX = (active[0].x + active[1].x) / 2;
+      var midY = (active[0].y + active[1].y) / 2;
+      var center = stageCenter();
+      var nextScale = clamp(
+        pinch.startScale * (distance / pinch.startDistance), MIN_SCALE, MAX_SCALE
+      );
+      scale = nextScale;
+      tx = midX - center.x - scale * pinch.worldX;
+      ty = midY - center.y - scale * pinch.worldY;
+      applyTransform();
+      event.preventDefault();
+      return;
+    }
+    if (drag && drag.pointerId === event.pointerId) {
+      tx = drag.startTx + (event.clientX - drag.startX);
+      ty = drag.startTy + (event.clientY - drag.startY);
+      applyTransform();
+      event.preventDefault();
+    }
+  });
+
+  function releasePointer(event) {
+    delete pointers[event.pointerId];
+    if (Object.keys(pointers).length < 2) pinch = null;
+    if (drag && drag.pointerId === event.pointerId) {
+      drag = null;
+      stage.classList.remove("is-dragging");
+    }
+    if (!Object.keys(pointers).length) {
+      drag = null;
+      pinch = null;
+      stage.classList.remove("is-dragging");
+    }
+  }
+
+  stage.addEventListener("pointerup", releasePointer);
+  stage.addEventListener("pointercancel", releasePointer);
+})();
+</script>
 {% endblock %}

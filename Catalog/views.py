@@ -1,3 +1,5 @@
+from functools import lru_cache
+from pathlib import Path
 from urllib.parse import urlencode
 
 from django import forms
@@ -18,6 +20,7 @@ from rest_framework.permissions import IsAuthenticatedOrReadOnly
 from PIL import Image
 
 from shared.groups import (
+    CATALOG_GROUPS,
     GROUP_LABELS,
     GROUP_TYPES,
     MAIN_TYPES,
@@ -676,6 +679,36 @@ def index_view(request):
     return render(request, "catalog/index.html", context)
 
 
+@lru_cache(maxsize=1)
+def _type_images_version() -> str:
+    """Метка версии картинок разделов для сброса кеша браузера.
+
+    Имена файлов в ``static/catalog/types`` не меняются, а nginx отдаёт их с
+    недельным Cache-Control. После замены снимков старый URL оставался бы в
+    кеше браузера, поэтому к ссылке добавляется mtime самой свежей картинки:
+    при следующей выкладке метка меняется и браузер берёт файл заново.
+    """
+    folder = (
+        Path(settings.BASE_DIR)
+        / "Catalog"
+        / "static"
+        / "catalog"
+        / "types"
+    )
+    try:
+        newest = max(path.stat().st_mtime for path in folder.glob("*.jpg"))
+    except (OSError, ValueError):
+        return ""
+    return str(int(newest))
+
+
+def _type_image_url(key: str) -> str:
+    """URL картинки раздела с меткой версии для сброса кеша."""
+    url = static(f"catalog/types/{key}.jpg")
+    version = _type_images_version()
+    return f"{url}?v={version}" if version else url
+
+
 def _types_context(base_queryset, *, home_url, catalog_url, public_profile=None):
     stats = {
         key: {"total": 0, "available": 0}
@@ -698,7 +731,7 @@ def _types_context(base_queryset, *, home_url, catalog_url, public_profile=None)
         bucket["available"] += row["available"]
 
     groups = []
-    for key, label, _types in MAIN_TYPES:
+    for key, label, _types in CATALOG_GROUPS:
         data = stats[key]
         if not data["total"]:
             continue
@@ -706,7 +739,7 @@ def _types_context(base_queryset, *, home_url, catalog_url, public_profile=None)
             {
                 "key": key,
                 "label": label,
-                "image": static(f"catalog/types/{key}.jpg"),
+                "image": _type_image_url(key),
                 "total": data["total"],
                 "available": data["available"],
                 "url": f"{home_url}?group={key}",
@@ -715,6 +748,22 @@ def _types_context(base_queryset, *, home_url, catalog_url, public_profile=None)
 
     total = sum(data["total"] for data in stats.values())
     available = sum(data["available"] for data in stats.values())
+
+    # Восьмой слот обзора — «Все сорта»: карточка-переход к полной витрине.
+    # После снятия «Матчи» разделов семь, и она закрывает второй ряд.
+    if groups:
+        groups.append(
+            {
+                "key": "all",
+                "label": "Все сорта",
+                "image": _type_image_url("all"),
+                "total": total,
+                "available": available,
+                "url": home_url,
+                "is_all": True,
+            }
+        )
+
     return {
         "groups": groups,
         "total": total,

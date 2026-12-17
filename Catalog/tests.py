@@ -419,6 +419,53 @@ class VitrineViewTests(TestCase):
         response = self.client.get(reverse("index"))
         self.assertContains(response, "tea-card-media is-unavailable")
 
+    def test_footer_has_no_tagline(self):
+        response = self.client.get(reverse("index"))
+        self.assertNotContains(
+            response, "Собираем сорта, регионы и оценки в одном месте"
+        )
+        self.assertContains(response, "https://github.com/gZEVI-1/TeaLarder")
+        self.assertContains(response, "https://boosty.to/gzevi")
+        self.assertContains(response, "Загрузка фото")
+
+    def test_unavailable_tea_detail_photos_stay_colorful(self):
+        tea = Tea.objects.create(
+            name="Нет в наличии",
+            place_of_purchase="магазин",
+            tea_type="green",
+        )
+        Tea.objects.filter(pk=tea.pk).update(availability=False)
+        tea.refresh_from_db()
+        tea.photo = png_upload("cover.png")
+        tea.save()
+        TeaImage.objects.create(tea=tea, image=png_upload("gallery.png"))
+        response = self.client.get(reverse("detail", args=[tea.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Нет в наличии")
+        self.assertNotContains(response, "detail-photo is-unavailable")
+        self.assertNotContains(response, "gallery-item is-unavailable")
+        self.assertNotContains(response, ".detail-photo.is-unavailable")
+        self.assertNotContains(response, ".gallery-item.is-unavailable")
+        # На главной серые карточки отсутствующих сортов остаются.
+        self.assertContains(response, ".tea-card-media.is-unavailable img")
+
+    def test_detail_lightbox_and_no_new_tab(self):
+        TeaImage.objects.create(tea=self.tea, image=png_upload("gallery.png"))
+        response = self.client.get(reverse("detail", args=[self.tea.pk]))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        self.assertContains(response, 'id="tea-lightbox"')
+        self.assertContains(response, 'data-lightbox')
+        self.assertContains(response, 'role="dialog"')
+        self.assertContains(response, 'aria-modal="true"')
+        self.assertContains(response, 'class="detail-photo mb-3"')
+        self.assertContains(response, 'role="button"')
+        self.assertContains(response, "Чайная кладовая")
+        self.assertNotContains(response, "gallery-zoom")
+        self.assertNotRegex(
+            html, r'class="(?:detail-photo|gallery-item)[^"]*"[^>]*target="_blank"'
+        )
+
     def test_index_default_sort_is_freshest_first(self):
         fresh = Tea.objects.create(
             name="Свежий", place_of_purchase="магазин", tea_type="red"
@@ -735,6 +782,69 @@ class VitrineViewTests(TestCase):
         self.assertNotContains(response, "type-card-bar")
         # На обзоре нет конкретных сортов.
         self.assertNotContains(response, "Лун Цзин")
+
+    def test_types_page_splits_puer_and_hides_flavored_section(self):
+        shu = Tea.objects.create(
+            name="Шу пуэр",
+            place_of_purchase="магазин",
+            tea_type="puerSHU",
+        )
+        shen = Tea.objects.create(
+            name="Шен пуэр",
+            place_of_purchase="магазин",
+            tea_type="puerSHEN",
+        )
+        Tea.objects.create(
+            name="Чай с бергамотом",
+            place_of_purchase="магазин",
+            tea_type="flavored",
+        )
+        Tea.objects.create(
+            name="Матча",
+            place_of_purchase="магазин",
+            tea_type="matcha",
+        )
+
+        response = self.client.get(reverse("types"))
+        groups = {group["key"]: group for group in response.context["groups"]}
+        # Пуэр разделён на шу и шен: общей карточки «Пуэр» больше нет.
+        self.assertNotIn("puer", groups)
+        self.assertEqual(groups["puerSHU"]["label"], "Шу Пуэр")
+        self.assertEqual(groups["puerSHEN"]["label"], "Шен Пуэр")
+        self.assertEqual(groups["puerSHU"]["total"], 1)
+        self.assertEqual(groups["puerSHEN"]["total"], 1)
+        # Разделы «Матча» и «Ароматизированный» сняты с витрины, но сорта
+        # остаются в счёте коллекции и доступны в «Всех сортах».
+        self.assertNotIn("matcha", groups)
+        self.assertNotIn("flavored", groups)
+        self.assertEqual(response.context["total"], 5)
+        self.assertContains(response, "catalog/types/puerSHU.jpg")
+        self.assertContains(response, "catalog/types/puerSHEN.jpg")
+        self.assertContains(response, 'width="800" height="800"')
+        # Ссылки на фото версионированы: иначе браузер неделю показывал бы
+        # старый снимок по тому же адресу.
+        self.assertRegex(
+            response.content.decode(),
+            r"catalog/types/puerSHU\.jpg\?v=\d+",
+        )
+        self.assertRegex(
+            response.content.decode(),
+            r"catalog/types/all\.jpg\?v=\d+",
+        )
+
+        # Восьмой слот — «Все сорта»: ссылка на всю витрину и счёт коллекции.
+        self.assertEqual(groups["all"]["label"], "Все сорта")
+        self.assertEqual(groups["all"]["url"], reverse("index"))
+        self.assertEqual(groups["all"]["total"], 5)
+        self.assertContains(response, "catalog/types/all.jpg")
+        self.assertContains(response, "5 сортов в коллекции")
+
+        # Ссылка «смотреть» ведёт в свою половину пуэра.
+        response = self.client.get(reverse("index"), {"group": "puerSHU"})
+        self.assertEqual(
+            [tea.pk for tea in response.context["teas"]], [shu.pk]
+        )
+        self.assertNotIn(shen.pk, [tea.pk for tea in response.context["teas"]])
 
     def test_catalog_button_leads_to_types_page(self):
         response = self.client.get(reverse("index"))
