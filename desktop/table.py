@@ -29,12 +29,11 @@ import math
 import mimetypes
 import os
 import queue
-import subprocess
 import sys
 import threading
 import tkinter as tk
 import webbrowser
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, ttk
 from collections import Counter, OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -73,6 +72,7 @@ from shared.brand import (
     logo_image,
 )
 from shared.format import format_mark, format_price
+from desktop.view import TeaViewFrame
 from desktop.widgets import MultiSelectDropdown
 
 APP_TITLE = f"{BRAND_NAME} · администрирование"
@@ -409,6 +409,20 @@ def tea_images(tea: dict) -> list[dict]:
     return images if isinstance(images, list) else []
 
 
+def tea_photo_sources(tea: dict) -> list[tuple[str, object]]:
+    """Обложка и галерея сорта в порядке просмотра."""
+    sources: list[tuple[str, object]] = []
+    main = media_url(tea.get("photo"))
+    if main:
+        sources.append(("url", main))
+    for item in tea_images(tea):
+        value = item.get("image") if isinstance(item, dict) else item
+        url = media_url(value)
+        if url and all(existing != url for _kind, existing in sources):
+            sources.append(("url", url))
+    return sources
+
+
 def tea_title(tea: dict) -> str:
     name = (tea.get("name") or "без названия").strip()
     return f"#{tea.get('id')} · {name}"
@@ -478,23 +492,32 @@ def center_window(window: tk.Misc, width: int, height: int) -> None:
         window.geometry(f"{width}x{height}")
 
 
-class TeaTableApp(ctk.CTk):
+class TeaTableApp(TeaViewFrame):
     """Главное окно админ-клиента: таблица сортов с фильтрами и действиями."""
+
+    VIEW_NAME = "table"
+    WINDOW_TITLE = APP_TITLE
+    MIN_SIZE = (1180, 680)
+    DEFAULT_SIZE = (1540, 880)
 
     def __init__(
         self,
         session: requests.Session,
         config: dict | None = None,
         account: dict | None = None,
+        *,
+        master=None,
     ) -> None:
-        super().__init__()
+        if master is None:
+            raise TypeError("TeaTableApp создаётся внутри TeaShell")
+        super().__init__(master, fg_color=COLOR_BG)
         from desktop.clipboard import install as install_clipboard
 
-        apply_window_icon(self)
         install_clipboard(self)
         self.session = session
         self.client_config = config or {}
         self.account = account
+        self._photo_viewer: "PhotoViewerWindow | None" = None
         self._read_only = session.auth is None and not session.headers.get(
             "Authorization"
         )
@@ -504,17 +527,7 @@ class TeaTableApp(ctk.CTk):
         self._pending_message: str | None = None
         self._refresh_job = None
 
-        self.title(APP_TITLE)
-        # Не вылезаем за пределы экрана на ноутбуках: 1540×880 — комфортный
-        # размер, но на 1366×768 окно должно ужаться.
-        screen_width = self.winfo_screenwidth()
-        screen_height = self.winfo_screenheight()
-        window_width = min(1540, max(1100, screen_width - 80))
-        window_height = min(880, max(640, screen_height - 80))
-        self.geometry(f"{window_width}x{window_height}")
-        self.minsize(min(1180, window_width), min(680, window_height))
         self.configure(fg_color=COLOR_BG)
-        self.protocol("WM_DELETE_WINDOW", self.on_close)
 
         # Данные
         self._teas: list[dict] = []
@@ -561,11 +574,12 @@ class TeaTableApp(ctk.CTk):
         self._closing = False
         self._search_job = None
         self._drain_job = None
+        self._initial_refresh_job = None
         self._ui_queue: queue.SimpleQueue = queue.SimpleQueue()
 
         self._build_ui()
         self._drain_job = self.after(DRAIN_INTERVAL_MS, self._drain_ui_queue)
-        self.after(150, self.refresh)
+        self._initial_refresh_job = self.after(150, self.refresh)
 
     # ------------------------------------------------------------------ UI
 
@@ -578,10 +592,10 @@ class TeaTableApp(ctk.CTk):
         self._build_table()
         self._build_footer()
 
-        self.bind("<F5>", lambda _event: self.refresh(), add="+")
-        self.bind("<Control-f>", self._focus_search, add="+")
-        self.bind("<Control-n>", lambda _event: self._open_create(), add="+")
-        self.bind("<Control-e>", lambda _event: self._open_edit(), add="+")
+        self.bind_window("<F5>", lambda _event: self.refresh())
+        self.bind_window("<Control-f>", self._focus_search)
+        self.bind_window("<Control-n>", lambda _event: self._open_create())
+        self.bind_window("<Control-e>", lambda _event: self._open_edit())
         self._update_actions()
 
     def _build_header(self) -> None:
@@ -833,60 +847,7 @@ class TeaTableApp(ctk.CTk):
         )
 
     def _open_showcase(self) -> None:
-        if getattr(sys, "frozen", False):
-            # Второй клиент — отдельный процесс: два Tk-корня в одном
-            # процессе делят image-кэш и роняют приложение. Новый клиент
-            # поднимает свой сервер; этот закроется, когда новый будет готов.
-            try:
-                from desktop.runtime import spawn_client
-
-                proc, ready = spawn_client("--showcase")
-            except OSError as exc:
-                messagebox.showerror("Tea Larder", str(exc), parent=self)
-                return
-            self._switch_proc = proc
-            self._switch_ready = ready
-            self._switch_job = self.after(200, self._finish_switch)
-            return
-        root = Path(__file__).resolve().parent.parent
-        try:
-            subprocess.Popen(
-                [sys.executable, "-m", "desktop.showcase"], cwd=str(root)
-            )
-        except OSError as exc:
-            messagebox.showerror("Tea Larder", str(exc), parent=self)
-            return
-        self.on_close()
-
-    def _finish_switch(self) -> None:
-        """Закрывает старый клиент, когда новый уже создал окно."""
-        self._switch_job = None
-        ready = getattr(self, "_switch_ready", None)
-        proc = getattr(self, "_switch_proc", None)
-        if ready is not None and ready.exists():
-            try:
-                ready.unlink()
-            except OSError:
-                pass
-            self._switch_ready = None
-            self._switch_proc = None
-            self.on_close()
-            return
-        if proc is not None and proc.poll() is not None:
-            self._switch_ready = None
-            self._switch_proc = None
-            if ready is not None:
-                try:
-                    ready.unlink()
-                except OSError:
-                    pass
-            messagebox.showerror(
-                "Tea Larder",
-                "Не удалось открыть карточки. Подробности — в журнале приложения.",
-                parent=self,
-            )
-            return
-        self._switch_job = self.after(200, self._finish_switch)
+        self.request_view("showcase")
 
     def _build_controls(self) -> None:
         controls = ctk.CTkFrame(self, fg_color="transparent")
@@ -2231,12 +2192,44 @@ class TeaTableApp(ctk.CTk):
         )
 
     def _on_tree_right_click(self, event):
-        if self.tree.identify_region(event.x, event.y) != "heading":
+        region = self.tree.identify_region(event.x, event.y)
+        if region == "heading":
+            self._sorts = list(DEFAULT_SORTS)
+            self._page = 1
+            self._rebuild_view()
+            self._set_status("Сортировка сброшена", COLOR_MUTED)
+            return "break"
+        iid = self.tree.identify_row(event.y)
+        if not iid:
             return None
-        self._sorts = list(DEFAULT_SORTS)
-        self._page = 1
-        self._rebuild_view()
-        self._set_status("Сортировка сброшена", COLOR_MUTED)
+        self.tree.selection_set(iid)
+        self.tree.focus(iid)
+        self._focused_id = self._iid_to_id(iid)
+        self._update_selection_ui()
+        self._update_actions()
+        tea = self._focused_tea()
+        if tea is None:
+            return "break"
+        menu = tk.Menu(self, tearoff=0)
+        menu.add_command(
+            label="Открыть фото",
+            command=lambda item=tea: self._open_photo_viewer(item),
+        )
+        menu.add_command(
+            label="Заменить фото…",
+            command=lambda item=tea: self._attach_photo_to(item),
+            state="normal" if not self._read_only and not self._busy else "disabled",
+        )
+        menu.add_separator()
+        menu.add_command(label="Редактировать…", command=self._open_edit)
+        self._row_menu = menu
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            try:
+                menu.grab_release()
+            except tk.TclError:
+                pass
         return "break"
 
     # ------------------------------------------------------------ страницы
@@ -2354,7 +2347,8 @@ class TeaTableApp(ctk.CTk):
         return "break"
 
     def _on_tree_double_click(self, event) -> None:
-        if self.tree.identify_region(event.x, event.y) != "cell":
+        # Колонка «Фото» — это #0 (tree-регион), остальные ячейки — cell.
+        if self.tree.identify_region(event.x, event.y) not in ("cell", "tree"):
             return
         column = self.tree.identify_column(event.x)
         if column == "#1":
@@ -2367,7 +2361,7 @@ class TeaTableApp(ctk.CTk):
         if self._column_key(column) == "photo":
             tea = self._focused_tea()
             if tea is not None:
-                self._attach_photo_to(tea)
+                self._open_photo_viewer(tea)
             return
         self._open_edit()
 
@@ -3012,6 +3006,37 @@ class TeaTableApp(ctk.CTk):
 
     # ------------------------------------------------------------- фото
 
+    def _open_photo_viewer(
+        self,
+        tea: dict,
+        *,
+        sources: list[tuple[str, object]] | None = None,
+        index: int = 0,
+        title: str | None = None,
+    ) -> None:
+        """Открывает фото выбранного сорта в окне просмотра (issue #45)."""
+        if self._closing:
+            return
+        window = self._photo_viewer
+        if window is not None:
+            try:
+                if window.winfo_exists():
+                    window.show_tea(
+                        tea, sources=sources, index=index, title=title
+                    )
+                    return
+            except tk.TclError:
+                pass
+            self._photo_viewer = None
+        self._photo_viewer = PhotoViewerWindow(
+            self,
+            self.api,
+            tea,
+            sources=sources,
+            index=index,
+            title=title,
+        )
+
     def _attach_photo_to(self, tea: dict) -> None:
         """Добавляет/заменяет основное фото прямо из таблицы."""
         if self._closing:
@@ -3285,7 +3310,11 @@ class TeaTableApp(ctk.CTk):
         except tk.TclError:
             pass
 
-    def on_close(self) -> None:
+    def _shutdown(self, *, save_state: bool = False) -> None:
+        if self._closing:
+            return
+        if save_state:
+            self._save_window_state()
         self._closing = True
         self._action_token += 1
         self._load_token += 1
@@ -3295,33 +3324,37 @@ class TeaTableApp(ctk.CTk):
             except Exception:
                 pass
             self._form_dialog = None
+        if self._photo_viewer is not None:
+            try:
+                self._photo_viewer.close(force=True)
+            except Exception:
+                pass
+            self._photo_viewer = None
         for job in (
             self._search_job,
             self._drain_job,
             self._refresh_job,
-            getattr(self, "_switch_job", None),
+            self._initial_refresh_job,
         ):
             if job is not None:
                 try:
                     self.after_cancel(job)
                 except tk.TclError:
                     pass
-        proc = getattr(self, "_switch_proc", None)
-        if proc is not None and proc.poll() is None:
-            try:
-                proc.terminate()
-            except OSError:
-                pass
-        ready = getattr(self, "_switch_ready", None)
-        if ready is not None:
-            try:
-                ready.unlink()
-            except OSError:
-                pass
-        self._switch_proc = None
-        self._switch_ready = None
         for _ in range(2):
             self._thumb_queue.put(None)
+        self._unbind_active_bindings()
+        # Это закрытие приложения, а не смена режима: гасим все отложенные
+        # колбэки, чтобы после destroy не появлялось «invalid command name».
+        try:
+            pending = self.tk.call("after", "info")
+        except tk.TclError:
+            pending = ()
+        for job in pending:
+            try:
+                self.after_cancel(job)
+            except tk.TclError:
+                pass
         try:
             self.destroy()
         except tk.TclError:
@@ -3575,6 +3608,326 @@ class InfoDialog(ModalDialog):
         self.bind("<Return>", lambda _event: self._close())
 
 
+class PhotoViewerWindow(ctk.CTkToplevel):
+    """Просмотр обложки и галереи сорта внутри приложения (issue #45).
+
+    Окно переиспользуется при повторном открытии: ``show_tea`` меняет сорт
+    и последовательность фото, не создавая второй Toplevel. Сеть
+    (requests.Session) работает только в фоновом потоке, обновления UI
+    приходят через ``app._post``; ссылка на CTkImage хранится до следующей
+    загрузки, чтобы Tk не собрал её мусором.
+    """
+
+    def __init__(
+        self,
+        master,
+        api: TeaApi,
+        tea: dict,
+        *,
+        app: "TeaTableApp | None" = None,
+        sources: list[tuple[str, object]] | None = None,
+        index: int = 0,
+        title: str | None = None,
+    ) -> None:
+        super().__init__(master)
+        apply_window_icon(self)
+        self.app = app or master
+        self.api = api
+        self._closed = False
+        self._sources: list[tuple[str, object]] = []
+        self._index = 0
+        self._tea: dict = dict(tea or {})
+        self._title_override = title
+        self._load_token = 0
+        self._photo_image: ctk.CTkImage | None = None
+        self._stage_label: ctk.CTkLabel | None = None
+
+        self.title("Фото сорта")
+        self.configure(fg_color="#1F1B14")
+        self.protocol("WM_DELETE_WINDOW", self.close)
+        self.bind("<Escape>", lambda _event: self.close())
+        self.bind("<Left>", lambda _event: self._step(-1))
+        self.bind("<Right>", lambda _event: self._step(1))
+
+        screen_width = self.winfo_screenwidth()
+        screen_height = self.winfo_screenheight()
+        self._window_width = min(1120, max(640, screen_width - 140))
+        self._window_height = min(860, max(480, screen_height - 160))
+        self.minsize(
+            min(640, self._window_width),
+            min(480, self._window_height),
+        )
+        self._image_max = (
+            max(320, self._window_width - 40),
+            max(240, self._window_height - 160),
+        )
+
+        top = ctk.CTkFrame(self, fg_color="#2A3122", corner_radius=0, height=54)
+        top.pack(fill="x")
+        top.pack_propagate(False)
+        top.grid_columnconfigure(0, weight=1)
+        self.title_label = ctk.CTkLabel(
+            top,
+            text="",
+            font=(FONT, 13, "bold"),
+            text_color="#F6F0E3",
+            anchor="w",
+        )
+        self.title_label.grid(row=0, column=0, sticky="ew", padx=(16, 8), pady=10)
+        ctk.CTkButton(
+            top,
+            text="✕",
+            command=self.close,
+            width=36,
+            height=36,
+            corner_radius=18,
+            fg_color="#3C4630",
+            hover_color="#4C5F29",
+            text_color="#F6F0E3",
+            font=(FONT, 14, "bold"),
+        ).grid(row=0, column=1, padx=(0, 12), pady=9)
+
+        self.stage = ctk.CTkFrame(self, fg_color="#1F1B14", corner_radius=0)
+        self.stage.pack(fill="both", expand=True)
+        self.stage.grid_columnconfigure(0, weight=1)
+        self.stage.grid_rowconfigure(0, weight=1)
+
+        bottom = ctk.CTkFrame(self, fg_color="#2A3122", corner_radius=0, height=54)
+        bottom.pack(fill="x")
+        bottom.pack_propagate(False)
+        bottom.grid_columnconfigure(1, weight=1)
+        self.prev_button = self._nav_button(
+            bottom, "‹", lambda: self._step(-1)
+        )
+        self.prev_button.grid(row=0, column=0, padx=(12, 8), pady=10)
+        self.counter_label = ctk.CTkLabel(
+            bottom,
+            text="",
+            font=(FONT, 11),
+            text_color="#F6F0E3",
+        )
+        self.counter_label.grid(row=0, column=1, pady=10)
+        self.next_button = self._nav_button(
+            bottom, "›", lambda: self._step(1)
+        )
+        self.next_button.grid(row=0, column=2, padx=(8, 12), pady=10)
+
+        center_window(self, self._window_width, self._window_height)
+        try:
+            self.transient(master)
+        except tk.TclError:
+            pass
+        self.show_tea(tea, sources=sources, index=index, title=title)
+        self.after(50, self._focus_window)
+
+    def _nav_button(self, parent, text: str, command) -> ctk.CTkButton:
+        return ctk.CTkButton(
+            parent,
+            text=text,
+            command=command,
+            width=42,
+            height=34,
+            corner_radius=17,
+            fg_color="#3C4630",
+            hover_color="#4C5F29",
+            text_color="#F6F0E3",
+            font=(FONT, 16, "bold"),
+        )
+
+    def _focus_window(self) -> None:
+        if self._closed:
+            return
+        try:
+            self.deiconify()
+            self.lift()
+            self.focus_force()
+            # Поверх модальной формы (TeaFormDialog) окно должно само
+            # забрать grab, иначе клики по кнопкам уйдут в форму.
+            if isinstance(self.master, ctk.CTkToplevel):
+                self.grab_set()
+        except tk.TclError:
+            pass
+
+    # ------------------------------------------------------------------ API
+
+    def show_tea(
+        self,
+        tea: dict,
+        *,
+        sources: list[tuple[str, object]] | None = None,
+        index: int = 0,
+        title: str | None = None,
+    ) -> None:
+        if self._closed:
+            return
+        self._tea = dict(tea or {})
+        self._sources = (
+            list(sources)
+            if sources is not None
+            else tea_photo_sources(self._tea)
+        )
+        self._title_override = title
+        if self._sources:
+            self._index = max(0, min(index, len(self._sources) - 1))
+        else:
+            self._index = 0
+        self._update_title()
+        self._render_source()
+        self._focus_window()
+
+    def _update_title(self) -> None:
+        name = (self._tea.get("name") or "Фото сорта").strip()
+        if self._title_override:
+            name = self._title_override
+        if "availability" in self._tea:
+            status = "В наличии" if self._tea.get("availability") else "Нет в наличии"
+            text = f"{name} · {status}"
+        else:
+            text = name
+        self.title_label.configure(text=text)
+
+    def _replace_stage_label(
+        self,
+        *,
+        image: ctk.CTkImage | None = None,
+        text: str = "",
+        text_color: str = "#F6F0E3",
+    ) -> None:
+        if self._stage_label is not None:
+            try:
+                self._stage_label.destroy()
+            except tk.TclError:
+                pass
+        self._photo_image = image
+        self._stage_label = ctk.CTkLabel(
+            self.stage,
+            text=text,
+            image=image,
+            font=(FONT, 12),
+            text_color=text_color,
+            fg_color="transparent",
+            justify="center",
+            wraplength=max(240, self._window_width - 80),
+        )
+        self._stage_label.grid(row=0, column=0, sticky="nsew", padx=16, pady=12)
+
+    def _update_nav(self) -> None:
+        total = len(self._sources)
+        single = total <= 1
+        self.prev_button.configure(state="disabled" if single else "normal")
+        self.next_button.configure(state="disabled" if single else "normal")
+        if total:
+            self.counter_label.configure(text=f"{self._index + 1} / {total}")
+        else:
+            self.counter_label.configure(text="Нет фото")
+
+    def _render_source(self) -> None:
+        if self._closed:
+            return
+        self._load_token += 1
+        token = self._load_token
+        self._update_nav()
+
+        if not self._sources:
+            width, height = self._image_max
+            try:
+                image = stock_photo(None, width, height, unavailable=False)
+                photo = ctk.CTkImage(
+                    light_image=image, dark_image=image, size=image.size
+                )
+            except Exception:
+                self._replace_stage_label(
+                    text="У сорта нет фотографий",
+                    text_color=COLOR_MUTED,
+                )
+            else:
+                self._replace_stage_label(image=photo)
+            return
+
+        kind, value = self._sources[self._index]
+        self._replace_stage_label(
+            text="Загрузка фото…",
+            text_color="#D9CDB7",
+        )
+        threading.Thread(
+            target=self._load_worker,
+            args=(token, kind, value),
+            daemon=True,
+            name="photo-viewer",
+        ).start()
+
+    def _load_worker(self, token: int, kind: str, value: object) -> None:
+        try:
+            if kind == "path":
+                content = Path(str(value)).read_bytes()
+            else:
+                content = self.api.fetch_media(str(value))
+            with Image.open(io.BytesIO(content)) as image:
+                image = ImageOps.exif_transpose(image)
+                image.load()
+                prepared = image.convert("RGB")
+                prepared.thumbnail(self._image_max, Image.Resampling.LANCZOS)
+        except ApiError as exc:
+            self.app._post(
+                lambda message=exc.message: self._load_failed(token, message)
+            )
+        except Exception as exc:
+            self.app._post(
+                lambda message=str(exc): self._load_failed(token, message)
+            )
+        else:
+            self.app._post(
+                lambda image=prepared: self._apply_image(token, image)
+            )
+
+    def _apply_image(self, token: int, image: Image.Image) -> None:
+        if self._closed or token != self._load_token:
+            return
+        try:
+            photo = ctk.CTkImage(
+                light_image=image, dark_image=image, size=image.size
+            )
+        except Exception:
+            self._load_failed(token, "не удалось подготовить изображение")
+            return
+        self._replace_stage_label(image=photo)
+
+    def _load_failed(self, token: int, message: str) -> None:
+        if self._closed or token != self._load_token:
+            return
+        self._replace_stage_label(
+            text=f"Не удалось загрузить фото:\n{message}",
+            text_color="#F3C6BC",
+        )
+
+    def _step(self, delta: int) -> None:
+        total = len(self._sources)
+        if total <= 1:
+            return
+        self._index = (self._index + delta) % total
+        self._update_nav()
+        self._render_source()
+
+    def close(self, force: bool = False) -> None:
+        if self._closed and not force:
+            return
+        self._closed = True
+        self._load_token += 1
+        if getattr(self.app, "_photo_viewer", None) is self:
+            self.app._photo_viewer = None
+        parent = self.master
+        if isinstance(parent, ctk.CTkToplevel):
+            try:
+                if parent.winfo_exists() and parent.winfo_viewable():
+                    parent.grab_set()
+            except tk.TclError:
+                pass
+        try:
+            self.destroy()
+        except tk.TclError:
+            pass
+
+
 class ChangeDateDialog(ModalDialog):
     """Аналог ChangeCreationDateForm: одна дата для выбранных записей."""
 
@@ -3777,6 +4130,7 @@ class TeaFormDialog(ctk.CTkToplevel):
         self._photo_path: Path | None = None
         self._photo_action = "keep"
         self._photo_preview_image: ctk.CTkImage | None = None
+        self._photo_viewer_window: PhotoViewerWindow | None = None
         self._photo_existing_url = (
             media_url(self.tea.get("photo")) if self.tea else None
         )
@@ -4561,10 +4915,49 @@ class TeaFormDialog(ctk.CTkToplevel):
         self._update_photo_buttons()
 
     def _open_photo(self) -> None:
+        title = str((self.tea or {}).get("name") or "Фото сорта")
         if self._photo_action == "replace" and self._photo_path is not None:
-            webbrowser.open(self._photo_path.as_uri())
+            self._show_photo_viewer(
+                sources=[("path", self._photo_path)],
+                title=title,
+            )
         elif self._photo_action == "keep" and self._photo_existing_url:
-            webbrowser.open(self._photo_existing_url)
+            sources = tea_photo_sources(self.tea or {})
+            if not sources:
+                sources = [("url", self._photo_existing_url)]
+            self._show_photo_viewer(sources=sources, title=title)
+
+    def _show_photo_viewer(
+        self,
+        *,
+        sources: list[tuple[str, object]],
+        title: str,
+    ) -> None:
+        """Показывает фото в окне приложения, не уходя в браузер."""
+        if self._closed:
+            return
+        window = self._photo_viewer_window
+        if window is not None:
+            try:
+                if window.winfo_exists():
+                    window.show_tea(
+                        self.tea or {},
+                        sources=sources,
+                        index=0,
+                        title=title,
+                    )
+                    return
+            except tk.TclError:
+                pass
+            self._photo_viewer_window = None
+        self._photo_viewer_window = PhotoViewerWindow(
+            self,
+            self.api,
+            self.tea or {},
+            app=self.app,
+            sources=sources,
+            title=title,
+        )
 
     # ----------------------------------------------------------- галерея
 
@@ -4794,7 +5187,10 @@ class TeaFormDialog(ctk.CTkToplevel):
             ctk.CTkButton(
                 buttons,
                 text="Открыть",
-                command=lambda link=url: webbrowser.open(link),
+                command=lambda link=url: self._show_photo_viewer(
+                    sources=[("url", link)],
+                    title=str((self.tea or {}).get("name") or "Фото сорта"),
+                ),
                 width=74,
                 height=26,
                 corner_radius=13,
@@ -4807,7 +5203,10 @@ class TeaFormDialog(ctk.CTkToplevel):
             ctk.CTkButton(
                 buttons,
                 text="Открыть",
-                command=lambda path=Path(payload): webbrowser.open(path.as_uri()),
+                command=lambda path=Path(payload): self._show_photo_viewer(
+                    sources=[("path", path)],
+                    title=str((self.tea or {}).get("name") or "Фото сорта"),
+                ),
                 width=74,
                 height=26,
                 corner_radius=13,
@@ -5362,6 +5761,13 @@ class TeaFormDialog(ctk.CTkToplevel):
             return
         self._closed = True
 
+        viewer = self._photo_viewer_window
+        if viewer is not None:
+            try:
+                viewer.close(force=True)
+            except Exception:
+                pass
+            self._photo_viewer_window = None
         try:
             self.grab_release()
         except tk.TclError:
@@ -5376,33 +5782,9 @@ class TeaFormDialog(ctk.CTkToplevel):
 
 
 def main() -> None:
-    from desktop.client import run_startup
+    from desktop.runner import run_desktop
 
-    config, account, token = run_startup()
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(levelname)s %(name)s: %(message)s",
-    )
-
-    try:
-        username, password = load_credentials()
-    except (ValueError, OSError) as exc:
-        print(f"[i] {exc}")
-        print("[i] Запуск без учётных данных: доступен только просмотр.")
-        session = build_session()
-    else:
-        session = build_session(username, password)
-
-    if token:
-        session.auth = None
-        session.headers["Authorization"] = f"Token {token}"
-
-    app = TeaTableApp(session, config=config, account=account)
-    app.update_idletasks()
-    from desktop.runtime import signal_switch_ready
-
-    signal_switch_ready()
-    app.mainloop()
+    run_desktop("table")
 
 
 if __name__ == "__main__":

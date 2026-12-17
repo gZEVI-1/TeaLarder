@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import secrets
+import shutil
 import subprocess
 import sys
 import threading
@@ -23,13 +24,14 @@ import time
 import uuid
 from pathlib import Path
 
+from shared import paths
 from shared.private_files import (
     ensure_private_dir,
     restrict_directory,
+    restrict_file,
     write_private_text,
 )
 
-APP_NAME = "TeaLarder"
 LOCAL_HOST = "127.0.0.1"
 LOCAL_PORT = 0  # 0 — свободный порт выбирает ОС при каждом запуске
 LOCAL_URL = ""
@@ -55,22 +57,18 @@ def bundle_dir() -> Path:
 
 
 def app_data_dir() -> Path:
-    """Записываемые данные: %LOCALAPPDATA%\\TeaLarder у собранной программы."""
-    explicit = os.getenv("TEA_DATA_DIR", "").strip()
-    if explicit:
-        return Path(explicit).expanduser().resolve()
-    if is_frozen():
-        base = os.getenv("LOCALAPPDATA") or os.getenv("APPDATA")
-        if base:
-            return Path(base) / APP_NAME
-        return Path.home() / ".tealarder"
-    return Path(__file__).resolve().parent.parent / "state" / "local"
+    """Записываемые данные: ``<папка установки>\\data`` у собранной программы.
+
+    Installer создаёт папку рядом с TeaLarder.exe; в исходниках данные
+    по-прежнему лежат в ``state/local``. ``TEA_DATA_DIR`` остаётся аварийным
+    переопределением для тестов и переноса.
+    """
+    return paths.data_dir()
 
 
 def config_dir() -> Path:
     """Каталог config.json — тот же, что использует desktop.client."""
-    base = os.getenv("APPDATA") or (Path.home() / ".tealarder")
-    return Path(base) / APP_NAME
+    return paths.config_dir()
 
 
 def client_mode() -> str | None:
@@ -84,12 +82,163 @@ def client_mode() -> str | None:
     return mode if isinstance(mode, str) else None
 
 
+# Последний открытый вид десктоп-клиента (issue #44) и общий размер окна
+# для витрины и таблицы (issue #43). Храним в том же config.json, что
+# mode/base_url/email, но читаем без импорта Tk: решение о стартовом окне
+# принимается до создания первого окна.
+VIEW_SHOWCASE = "showcase"
+VIEW_TABLE = "table"
+VIEWS = (VIEW_SHOWCASE, VIEW_TABLE)
+MIN_WINDOW_SIZE = (300, 240)
+MAX_WINDOW_SIZE = (10000, 10000)
+
+
+def _load_config_file() -> dict:
+    """config.json как словарь; битый/отсутствующий файл — пустой словарь."""
+    try:
+        with (config_dir() / "config.json").open(encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_config_file(config: dict) -> None:
+    directory = config_dir()
+    ensure_private_dir(directory)
+    write_private_text(
+        directory / "config.json",
+        json.dumps(config, ensure_ascii=False, indent=2),
+    )
+
+
+def save_view_state(
+    *,
+    view: str | None = None,
+    size: tuple[int, int] | None = None,
+) -> None:
+    """Аккуратно обновляет last_view и/или window_size в config.json.
+
+    Остальные ключи (режим, адрес сервера, e-mail) сохраняются как есть.
+    Битые значения игнорируются, а не перезаписываются мусором.
+    """
+    if view not in VIEWS and size is None:
+        return
+    config = _load_config_file()
+    changed = False
+    if view in VIEWS:
+        if config.get("last_view") != view:
+            config["last_view"] = view
+            changed = True
+    if isinstance(size, (tuple, list)) and len(size) == 2:
+        width, height = size
+        if (
+            isinstance(width, int)
+            and not isinstance(width, bool)
+            and isinstance(height, int)
+            and not isinstance(height, bool)
+            and MIN_WINDOW_SIZE[0] <= width <= MAX_WINDOW_SIZE[0]
+            and MIN_WINDOW_SIZE[1] <= height <= MAX_WINDOW_SIZE[1]
+        ):
+            value = {"width": int(width), "height": int(height)}
+            if config.get("window_size") != value:
+                config["window_size"] = value
+                changed = True
+    if not changed:
+        return
+    try:
+        _save_config_file(config)
+    except OSError:
+        LOGGER.exception("Не удалось сохранить состояние окна в config.json")
+
+
+def client_last_view() -> str:
+    """Последний вид (showcase/table) или showcase для первого запуска."""
+    view = _load_config_file().get("last_view")
+    return view if view in VIEWS else VIEW_SHOWCASE
+
+
+def client_window_size() -> tuple[int, int] | None:
+    """Сохранённый размер окна (width, height) или None для дефолта."""
+    value = _load_config_file().get("window_size")
+    if not isinstance(value, dict):
+        return None
+    width = value.get("width")
+    height = value.get("height")
+    if (
+        isinstance(width, int)
+        and not isinstance(width, bool)
+        and isinstance(height, int)
+        and not isinstance(height, bool)
+        and MIN_WINDOW_SIZE[0] <= width <= MAX_WINDOW_SIZE[0]
+        and MIN_WINDOW_SIZE[1] <= height <= MAX_WINDOW_SIZE[1]
+    ):
+        return width, height
+    return None
+
+
 def _ensure_dirs() -> Path:
     data = app_data_dir()
     for name in ("", "media", "logs"):
         ensure_private_dir(data / name)
     restrict_directory(data)
     return data
+
+
+def _copy_missing(source: Path, target: Path) -> bool:
+    if not source.is_file() or target.exists():
+        return False
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+        restrict_file(target)
+        return True
+    except OSError:
+        LOGGER.exception("Не удалось перенести %s", source)
+        return False
+
+
+def _copy_tree_missing(source: Path, target: Path) -> bool:
+    if not source.is_dir():
+        return False
+    copied = False
+    for item in source.rglob("*"):
+        if not item.is_file():
+            continue
+        destination = target / item.relative_to(source)
+        if _copy_missing(item, destination):
+            copied = True
+    return copied
+
+
+def _migrate_legacy_data(data: Path) -> None:
+    """Один раз переносит данные старой portable-версии в папку установки."""
+    if os.getenv("TEA_DATA_DIR", "").strip():
+        # Selftest/перенос: каталог задан явно, чужие данные не трогаем.
+        return
+    legacy = paths.legacy_data_dir()
+    if legacy is None or not legacy.is_dir():
+        return
+    marker = data / ".migrated-from-appdata"
+    if marker.exists():
+        return
+
+    copied = False
+    for name in ("db.sqlite3", "secret.key", "local_auth.json", "config.json"):
+        if _copy_missing(legacy / name, data / name):
+            copied = True
+    for name in ("media", "logs"):
+        if _copy_tree_missing(legacy / name, data / name):
+            copied = True
+
+    legacy_config = paths.legacy_config_file()
+    if legacy_config is not None:
+        if _copy_missing(legacy_config, data / "config.json"):
+            copied = True
+
+    write_private_text(marker, "1")
+    if copied:
+        LOGGER.info("Данные перенесены из %s в %s", legacy, data)
 
 
 def _read_or_create_secret(data: Path) -> str:
@@ -202,6 +351,8 @@ def _set_local_credentials(username: str, password: str) -> None:
 def prepare_environment() -> Path:
     """Готовит каталог данных и переменные окружения до импорта Django."""
     data = _ensure_dirs()
+    if is_frozen():
+        _migrate_legacy_data(data)
     os.environ.setdefault("SECRET_KEY", _read_or_create_secret(data))
     os.environ.setdefault("DEBUG", "False")
     os.environ.setdefault("ALLOWED_HOSTS", "127.0.0.1,localhost")

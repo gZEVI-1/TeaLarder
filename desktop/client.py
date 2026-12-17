@@ -1,8 +1,8 @@
 """Общий клиентский слой этапа 7: режимы, вход и меню аккаунта.
 
 Модуль не зависит от конкретного окна: им пользуются и desktop/showcase.py,
-и desktop/table.py. Конфигурация лежит в %APPDATA%/TeaLarder/config.json,
-токен — в Windows Credential Manager (keyring), а не в файле.
+и desktop/table.py. Конфигурация лежит в папке данных приложения
+(`data/config.json` рядом с TeaLarder.exe у установленной версии).
 """
 
 from __future__ import annotations
@@ -37,6 +37,7 @@ from shared.brand import (
     apply_window_icon,
     logo_image,
 )
+from shared import paths
 from shared.private_files import ensure_private_dir, write_private_text
 from shared.tls import verify as tls_verify
 
@@ -83,8 +84,9 @@ COLOR_DANGER = "#A23B2A"
 COLOR_WARN = "#B9822E"
 FONT = "Segoe UI"
 
-CONFIG_DIR = Path(os.getenv("APPDATA") or (Path.home() / ".tealarder")) / "TeaLarder"
+CONFIG_DIR = paths.config_dir()
 CONFIG_PATH = CONFIG_DIR / "config.json"
+LEGACY_CONFIG_PATH = paths.legacy_config_file()
 KEYRING_SERVICE = "TeaLarder"
 
 
@@ -94,12 +96,22 @@ KEYRING_SERVICE = "TeaLarder"
 
 
 def load_config() -> dict:
-    try:
-        with CONFIG_PATH.open(encoding="utf-8") as handle:
-            data = json.load(handle)
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    candidates = [CONFIG_PATH]
+    if LEGACY_CONFIG_PATH is not None:
+        candidates.append(LEGACY_CONFIG_PATH)
+    for path in candidates:
+        try:
+            with path.open(encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        if path != CONFIG_PATH:
+            # Старый config.json из %APPDATA%: переносим в папку данных.
+            save_config(data)
+        return data
+    return {}
 
 
 def save_config(config: dict) -> None:
@@ -129,7 +141,7 @@ def app_version() -> str:
         )
         return (root / "VERSION").read_text(encoding="utf-8").strip()
     except OSError:
-        return "1.0.2beta"
+        return "1.0.3alpha"
 
 
 def account_display_name(user: dict | None) -> str:
@@ -2284,7 +2296,37 @@ class OnlineToLocalWindow(ctk.CTkToplevel):
 
 
 def _restart(app) -> None:
-    app.destroy()
+    shell = getattr(app, "_shell", None)
+    if shell is not None and hasattr(shell, "close_window"):
+        try:
+            shell.close_window()
+        except Exception:  # noqa: BLE001 — перезапуск важнее закрытия
+            pass
+    else:
+        save_state = getattr(app, "_save_window_state", None)
+        if callable(save_state):
+            try:
+                save_state()
+            except Exception:  # noqa: BLE001 — перезапуск важнее сохранения размера
+                pass
+        try:
+            app.destroy()
+        except Exception:  # noqa: BLE001
+            pass
+    # Новый процесс не должен делить сервер со старым: иначе старый,
+    # завершаясь, погасит runserver/встроенный сервер под уже открытым
+    # новым окном. Останавливаем свой сервер до запуска преемника —
+    # новый запустит собственный.
+    try:
+        from desktop import runtime
+
+        runtime.stop_local_server()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        stop_local_server()
+    except Exception:  # noqa: BLE001
+        pass
     if getattr(sys, "frozen", False):
         command = [sys.executable, *sys.argv[1:]]
         cwd = Path(sys.executable).parent
@@ -2637,8 +2679,8 @@ def _show_about(app, config: dict) -> None:
         f"Версия {app_version()}\n\n"
         f"Режим хранения: {mode_title(config)}\n"
         f"Адрес: {base_url_for(config)}\n\n"
-        "Данные: %LOCALAPPDATA%\\TeaLarder\n"
-        "Настройки: %APPDATA%\\TeaLarder\\config.json\n\n"
+        f"Данные: {paths.data_dir()}\n"
+        f"Настройки: {CONFIG_PATH}\n\n"
         f"GitHub: {GITHUB_URL}\n"
         f"Boosty: {BOOSTY_URL}",
         parent=app,

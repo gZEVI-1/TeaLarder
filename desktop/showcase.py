@@ -15,13 +15,11 @@ import math
 import mimetypes
 import os
 import queue
-import subprocess
 import sys
 import threading
 import time
 import tkinter as tk
 import webbrowser
-from tkinter import messagebox
 from collections import OrderedDict
 from dataclasses import dataclass
 from functools import cmp_to_key, lru_cache
@@ -46,6 +44,7 @@ from shared.brand import (
 )
 from shared.format import format_mark, format_price
 from shared.tls import verify as tls_verify
+from desktop.view import TeaViewFrame
 from desktop.widgets import MultiSelectDropdown
 
 # .env читаем до BASE_URL: адрес API и учётные данные берутся из него,
@@ -170,6 +169,17 @@ def ctk_icon(
     image = ctk.CTkImage(light_image=picture, size=(size, size))
     _ICON_CACHE[key] = image
     return image
+
+
+def clear_ui_image_caches() -> None:
+    """Сбрасывает CTkImage, привязанные к уничтоженному Tk-корню.
+
+    При последовательной смене витрины и таблицы в одном процессе старые
+    PhotoImage живут в глобальном кэше иконок и тащат имена картинок из
+    прошлого Tcl-интерпретатора. Перед созданием нового окна кэш чистится.
+    """
+    _ICON_CACHE.clear()
+
 
 TEA_TYPE_LABELS = {
     "white": "Белый",
@@ -796,26 +806,30 @@ def placeholder_photo(width: int, height: int) -> Image.Image:
     return image.convert("RGBA")
 
 
-class TeaAdminApp(ctk.CTk):
+class TeaAdminApp(TeaViewFrame):
+    VIEW_NAME = "showcase"
+    WINDOW_TITLE = APP_TITLE
+    # Общий минимум с таблицей: смена режима не должна менять размер окна.
+    MIN_SIZE = (1180, 680)
+    DEFAULT_SIZE = (1180, 680)
+
     def __init__(
         self,
         session: requests.Session,
         config: dict | None = None,
         account: dict | None = None,
+        *,
+        master=None,
     ) -> None:
-        super().__init__()
+        if master is None:
+            raise TypeError("TeaAdminApp создаётся внутри TeaShell")
+        super().__init__(master, fg_color=COLOR_BG)
         from desktop.clipboard import install as install_clipboard
 
-        apply_window_icon(self)
         install_clipboard(self)
         self.session = session
         self.client_config = config or {}
         self.account = account
-        self.title(APP_TITLE)
-        self.geometry("1060x680")
-        self.minsize(900, 560)
-        self.resizable(True, True)
-        self.protocol("WM_DELETE_WINDOW", self.on_close)
 
         # Модель коллекции: список для счётчиков + индексы для поиска и порядка.
         self._teas: list[dict] = []
@@ -883,6 +897,7 @@ class TeaAdminApp(ctk.CTk):
         self._photo_scan_retries = 0
         self._ui_queue: queue.SimpleQueue = queue.SimpleQueue()
         self._drain_job = None
+        self._initial_refresh_job = None
         self._closing = False
 
         for index in range(4):
@@ -893,8 +908,8 @@ class TeaAdminApp(ctk.CTk):
             ).start()
 
         self._build_ui()
-        self.after(UI_DRAIN_MS, self._drain_ui_queue)
-        self.after(150, self.refresh_status)
+        self._drain_job = self.after(UI_DRAIN_MS, self._drain_ui_queue)
+        self._initial_refresh_job = self.after(150, self.refresh_status)
 
     def _build_ui(self) -> None:
         self.configure(fg_color=COLOR_BG)
@@ -1172,9 +1187,14 @@ class TeaAdminApp(ctk.CTk):
             )
 
         self.bind("<Configure>", self._on_window_configure, add="+")
-        self.bind("<ButtonRelease-1>", lambda _event: self._schedule_visible_photos(80), add="+")
-        self.bind("<F5>", lambda _event: self.refresh_status(), add="+")
-        self.bind("<Control-f>", lambda _event: self.search_entry.focus_set(), add="+")
+        self.bind_window(
+            "<ButtonRelease-1>",
+            lambda _event: self._schedule_visible_photos(80),
+        )
+        self.bind_window("<F5>", lambda _event: self.refresh_status())
+        self.bind_window(
+            "<Control-f>", lambda _event: self.search_entry.focus_set()
+        )
         self.bind_all("<MouseWheel>", self._on_mouse_wheel, add="+")
         self._show_state(
             "Подключаемся к серверу…",
@@ -3553,62 +3573,13 @@ class TeaAdminApp(ctk.CTk):
         )
 
     def _open_table(self) -> None:
-        if getattr(sys, "frozen", False):
-            # Второй клиент — отдельный процесс: два Tk-корня в одном
-            # процессе делят image-кэш и роняют приложение. Новый клиент
-            # поднимает свой сервер; этот закроется, когда новый будет готов.
-            try:
-                from desktop.runtime import spawn_client
+        self.request_view("table")
 
-                proc, ready = spawn_client("--table")
-            except OSError as exc:
-                messagebox.showerror("Tea Larder", str(exc), parent=self)
-                return
-            self._switch_proc = proc
-            self._switch_ready = ready
-            self._switch_job = self.after(200, self._finish_switch)
+    def _shutdown(self, *, save_state: bool = False) -> None:
+        if self._closing:
             return
-        root = Path(__file__).resolve().parent.parent
-        try:
-            subprocess.Popen(
-                [sys.executable, "-m", "desktop.table"], cwd=str(root)
-            )
-        except OSError as exc:
-            messagebox.showerror("Tea Larder", str(exc), parent=self)
-            return
-        self.on_close()
-
-    def _finish_switch(self) -> None:
-        """Закрывает старый клиент, когда новый уже создал окно."""
-        self._switch_job = None
-        ready = getattr(self, "_switch_ready", None)
-        proc = getattr(self, "_switch_proc", None)
-        if ready is not None and ready.exists():
-            try:
-                ready.unlink()
-            except OSError:
-                pass
-            self._switch_ready = None
-            self._switch_proc = None
-            self.on_close()
-            return
-        if proc is not None and proc.poll() is not None:
-            self._switch_ready = None
-            self._switch_proc = None
-            if ready is not None:
-                try:
-                    ready.unlink()
-                except OSError:
-                    pass
-            messagebox.showerror(
-                "Tea Larder",
-                "Не удалось открыть таблицу. Подробности — в журнале приложения.",
-                parent=self,
-            )
-            return
-        self._switch_job = self.after(200, self._finish_switch)
-
-    def on_close(self) -> None:
+        if save_state:
+            self._save_window_state()
         self._closing = True
         for job in (
             self._relayout_job,
@@ -3616,30 +3587,28 @@ class TeaAdminApp(ctk.CTk):
             self._render_job,
             self._wheel_job,
             self._drain_job,
+            self._initial_refresh_job,
             self._photo_visibility_job,
-            getattr(self, "_switch_job", None),
         ):
             if job is not None:
                 try:
                     self.after_cancel(job)
                 except tk.TclError:
                     pass
-        proc = getattr(self, "_switch_proc", None)
-        if proc is not None and proc.poll() is None:
-            try:
-                proc.terminate()
-            except OSError:
-                pass
-        ready = getattr(self, "_switch_ready", None)
-        if ready is not None:
-            try:
-                ready.unlink()
-            except OSError:
-                pass
-        self._switch_proc = None
-        self._switch_ready = None
         for _ in range(4):
             self._photo_queue.put(None)
+        self._unbind_active_bindings()
+        # Это закрытие приложения, а не смена режима: гасим все отложенные
+        # колбэки, чтобы после destroy не появлялось «invalid command name».
+        try:
+            pending = self.tk.call("after", "info")
+        except tk.TclError:
+            pending = ()
+        for job in pending:
+            try:
+                self.after_cancel(job)
+            except tk.TclError:
+                pass
         try:
             self.destroy()
         except tk.TclError:
@@ -3647,30 +3616,9 @@ class TeaAdminApp(ctk.CTk):
 
 
 def main() -> None:
-    from desktop.client import run_startup
+    from desktop.runner import run_desktop
 
-    config, account, token = run_startup()
-
-    try:
-        username, password = load_credentials()
-    except (ValueError, OSError) as exc:
-        print(f"[i] {exc}")
-        print("[i] Запуск без учётных данных: доступен только просмотр.")
-        session = build_session()
-    else:
-        session = build_session(username, password)
-
-    if token:
-        # Токен аккаунта важнее Basic из .env: так работает облачный вход.
-        session.auth = None
-        session.headers["Authorization"] = f"Token {token}"
-
-    app = TeaAdminApp(session, config=config, account=account)
-    app.update_idletasks()
-    from desktop.runtime import signal_switch_ready
-
-    signal_switch_ready()
-    app.mainloop()
+    run_desktop("showcase")
 
 
 if __name__ == "__main__":
