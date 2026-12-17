@@ -1,9 +1,10 @@
-"""Точка входа desktop-сборки Tea Larder 1.0.0v2.
+"""Точка входа desktop-сборки Tea Larder 1.0.3alpha.
 
 Один exe содержит оба клиента и встроенный Django-сервер:
 
-    TeaLarder.exe            — карточная витрина (как start-desktop.bat)
+    TeaLarder.exe            — последний использованный вид (витрина/таблица)
     TeaLarder.exe --table    — таблица каталога
+    TeaLarder.exe --showcase — карточная витрина
     TeaLarder.exe --selftest — проверка сборки без открытия окна
     TeaLarder.exe --version  — версия приложения
 
@@ -11,7 +12,7 @@
 ``python -m desktop.table``.
 
 В собранном виде локальный сервер поднимается в этом же процессе на
-127.0.0.1:8000, база и медиа лежат в %LOCALAPPDATA%\\TeaLarder.
+127.0.0.1:8000, база и медиа лежат в data рядом с TeaLarder.exe.
 """
 
 from __future__ import annotations
@@ -36,7 +37,7 @@ def _version() -> str:
         with open(os.path.join(root, "VERSION"), encoding="utf-8") as handle:
             return handle.read().strip()
     except OSError:
-        return "1.0.0v2"
+        return "1.0.3alpha"
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -52,7 +53,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--showcase",
         action="store_true",
-        help="открыть карточную витрину (по умолчанию)",
+        help="открыть карточную витрину (по умолчанию — последний вид)",
     )
     parser.add_argument(
         "--selftest",
@@ -223,12 +224,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.selftest:
         return _selftest(str(data_dir))
 
+    explicit_view = "table" if args.table else "showcase" if args.showcase else None
+    view = explicit_view or runtime.client_last_view()
     try:
-        if args.table:
-            from desktop import table as client
-        else:
-            from desktop import showcase as client
-        client.main()
+        from desktop import runner
+
+        runner.run_desktop(view)
     except SystemExit:
         raise
     except Exception as exc:  # noqa: BLE001
