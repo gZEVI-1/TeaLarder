@@ -148,10 +148,13 @@ class PublicShowcaseTests(TestCase):
         response = self.client.get(base)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
-            [group["key"] for group in response.context["groups"]], ["green"]
+            [group["key"] for group in response.context["groups"]],
+            ["green", "all"],
         )
         self.assertTrue(response.context["hide_type_stats"])
-        self.assertNotContains(response, "в коллекции")
+        # Сводка «N сортов в коллекции» на публичной витрине скрыта; её
+        # показывает только собственная страница каталога владельца.
+        self.assertNotContains(response, '<p class="types-summary">')
         self.assertNotContains(response, "Красный")
 
     def test_unknown_public_id_is_404(self):
