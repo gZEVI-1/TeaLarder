@@ -9,7 +9,7 @@
 # не нужны: они остаются на рабочих местах. requests нужен серверу для
 # обмена кода Google OAuth (этап 7).
 
-Django==6.1.1
+Django>= 6.1, < 6.1.4
 djangorestframework==3.18.2
 django-cors-headers==4.9.0
 Pillow==13.0.0
