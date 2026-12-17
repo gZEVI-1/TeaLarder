@@ -55,6 +55,7 @@ SOURCE_INCLUDE = (
     "docs/Instructions",
     "logos-design",
     "deploy",
+    "packaging",
     "scripts",
 )
 

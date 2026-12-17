@@ -98,7 +98,7 @@ def make_icon() -> None:
 
 
 def version_quad(value: str) -> tuple[int, int, int, int]:
-    """Превращает ``1.0.0v2`` в числовое ``(1, 0, 0, 2)`` для Windows."""
+    """Превращает ``1.0.2`` в числовое ``(1, 0, 2, 0)`` для Windows."""
     numbers = [int(part) for part in re.findall(r"\d+", value)][:4]
     numbers.extend([0] * (4 - len(numbers)))
     return numbers[0], numbers[1], numbers[2], numbers[3]
@@ -275,15 +275,23 @@ def sha256(path: Path) -> str:
 
 def update_release_files(onedir_zip: Path | None, onefile_exe: Path | None) -> None:
     notes = OUT / "RELEASE_NOTES.md"
+    lines = []
+    if onefile_exe is not None:
+        lines.append(
+            f"- `TeaLarder-{VERSION}.exe` — один файл, запускается двойным щелчком."
+        )
+    if onedir_zip is not None:
+        lines.append(
+            f"- `TeaLarder-{VERSION}-win64.zip` — portable-папка `TeaLarder` "
+            f"с `TeaLarder.exe` и `_internal`."
+        )
     block = (
         "\n## Windows-программа (exe)\n\n"
-        f"- `TeaLarder-{VERSION}.exe` — один файл, запускается двойным щелчком.\n"
-        f"- `TeaLarder-{VERSION}-win64.zip` — portable-папка `TeaLarder` "
-        f"с `TeaLarder.exe` и `_internal`.\n\n"
+        + "\n".join(lines)
+        + "\n\n"
         "Внутри оба клиента (карточки и таблица), локальный Django-сервер, "
-        "SQLite и медиа. Данные при первом запуске создаются в "
-        "`%LOCALAPPDATA%\\TeaLarder`; настройки режима — в "
-        "`%APPDATA%\\TeaLarder\\config.json`.\n\n"
+        "SQLite и медиа. Данные при первом запуске создаются в папке `data` "
+        "рядом с `TeaLarder.exe`; настройки режима — там же в `config.json`.\n\n"
         "Проверка: `TeaLarder.exe --selftest` (код возврата 0 — всё в порядке).\n"
     )
     if notes.exists():
