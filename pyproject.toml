@@ -1,6 +1,6 @@
 [project]
 name = "tea_larder"
-version = "1.0.2b0"  # release label: 1.0.2beta
+version = "1.0.3a0"  # release label: 1.0.3alpha
 description = "Чайный учёт"
 readme = "README.md"
 requires-python = ">=3.10"
